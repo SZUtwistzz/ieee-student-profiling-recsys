@@ -1,4 +1,5 @@
 import { useEffect, type ReactNode } from 'react';
+import { createPortal } from 'react-dom';
 import { LogOut, X } from 'lucide-react';
 import type { AuthUser } from '../types';
 
@@ -163,7 +164,8 @@ export function SlideDrawer({ open, title, subtitle, onClose, children }: SlideD
 
   if (!open) return null;
 
-  return (
+  // Rendered on <body>: a transformed ancestor would become the containing block for position: fixed.
+  return createPortal(
     <div className="fixed inset-0 z-40 flex justify-end">
       <div
         className="fixed inset-0 bg-ink/25 transition-opacity"
@@ -186,7 +188,8 @@ export function SlideDrawer({ open, title, subtitle, onClose, children }: SlideD
         </div>
         <div className="flex-1 overflow-y-auto px-6 py-6">{children}</div>
       </div>
-    </div>
+    </div>,
+    document.body
   );
 }
 
