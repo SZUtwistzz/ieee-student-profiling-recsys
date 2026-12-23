@@ -9,6 +9,26 @@ from app.schemas import CreateSnapshotRequest, RefreshWideRequest
 
 router = APIRouter(prefix="/api/profiles", tags=["Student Profiles & Snapshots"])
 
+# student_profile_wide columns hidden when the viewer lacks access to each scoring module
+WIDE_FIELDS_BY_MODULE = {
+    "GPA_GRADES": ("gpa", "total_credits", "course_count", "academic_radar_score"),
+    "SKILL_TAGS": ("approved_tag_count", "pending_tag_count", "skill_radar_score", "approved_tags_json"),
+    "COMPETITION": ("competition_count", "competition_award_score", "competition_radar_score"),
+    "RESEARCH": ("research_project_count", "research_output_count", "research_score", "research_radar_score"),
+}
+
+
+def _redact_wide_profile(wide: dict[str, Any], perms: dict[str, bool]) -> None:
+    """Blank, in place, every wide-table field the viewer is not authorized to see."""
+    for module, fields in WIDE_FIELDS_BY_MODULE.items():
+        if perms[module]:
+            continue
+        for field in fields:
+            wide[field] = [] if field == "approved_tags_json" else None
+        # overall_index_score is a fixed weighted sum of the four module scores, so a
+        # single hidden module could be solved for from the three visible ones.
+        wide["overall_index_score"] = None
+
 
 def _load_authorized_profile(student_id: int, viewer: dict[str, Any], record_audit: bool = True) -> dict[str, Any]:
     student = fetch_one(
@@ -106,25 +126,7 @@ def _load_authorized_profile(student_id: int, viewer: dict[str, Any], record_aud
         student["email"] = "已由隐私策略脱敏"
 
     if wide:
-        if not perms["GPA_GRADES"]:
-            wide["gpa"] = None
-            wide["total_credits"] = None
-            wide["course_count"] = None
-            wide["academic_radar_score"] = None
-        if not perms["SKILL_TAGS"]:
-            wide["approved_tag_count"] = None
-            wide["pending_tag_count"] = None
-            wide["skill_radar_score"] = None
-            wide["approved_tags_json"] = []
-        if not perms["COMPETITION"]:
-            wide["competition_count"] = None
-            wide["competition_award_score"] = None
-            wide["competition_radar_score"] = None
-        if not perms["RESEARCH"]:
-            wide["research_project_count"] = None
-            wide["research_output_count"] = None
-            wide["research_score"] = None
-            wide["research_radar_score"] = None
+        _redact_wide_profile(wide, perms)
 
     grades = (
         fetch_all(
@@ -237,6 +239,9 @@ def list_students(
         conditions.append("w.gpa >= %s")
         params.append(min_gpa)
 
+    # Mentors get a neutral order: sorting by score would reveal the ranking of redacted students
+    order_by = "w.student_no ASC" if user["role"] == "MENTOR" else "w.overall_index_score DESC, w.gpa DESC"
+
     rows = fetch_all(
         f"""
         SELECT
@@ -247,26 +252,21 @@ def list_students(
           fn_check_privacy_access(w.student_id, %s, 'RESEARCH')    AS can_view_research
         FROM student_profile_wide w
         WHERE {" AND ".join(conditions)}
-        ORDER BY w.overall_index_score DESC, w.gpa DESC
+        ORDER BY {order_by}
         """,
         tuple([user["user_id"]] * 4 + params),
     )
 
-    # Redact GPA/research fields in list view for mentors lacking authorization
-    if user["role"] == "MENTOR":
-        for row in rows:
-            if not row["can_view_gpa"]:
-                row["gpa"] = None
-                row["academic_radar_score"] = None
-            if not row["can_view_tags"]:
-                row["approved_tags_json"] = []
-                row["skill_radar_score"] = None
-            if not row["can_view_comp"]:
-                row["competition_count"] = None
-                row["competition_radar_score"] = None
-            if not row["can_view_research"]:
-                row["research_project_count"] = None
-                row["research_radar_score"] = None
+    for row in rows:
+        _redact_wide_profile(
+            row,
+            {
+                "GPA_GRADES": bool(row["can_view_gpa"]),
+                "SKILL_TAGS": bool(row["can_view_tags"]),
+                "COMPETITION": bool(row["can_view_comp"]),
+                "RESEARCH": bool(row["can_view_research"]),
+            },
+        )
 
     return {"students": rows}
 

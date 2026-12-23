@@ -330,3 +330,114 @@ def test_mentor_publish_project_recomputes_recommendations():
     assert len(matching) == 1
     assert matching[0]["tag_match_score"] == 100.0
     assert matching[0]["total_score"] >= 80.0
+
+
+# Every wide-table field a viewer must not see when the module is denied.
+WIDE_FIELDS_BY_MODULE = {
+    "GPA_GRADES": ["gpa", "total_credits", "course_count", "academic_radar_score"],
+    "SKILL_TAGS": ["approved_tag_count", "pending_tag_count", "skill_radar_score", "approved_tags_json"],
+    "COMPETITION": ["competition_count", "competition_award_score", "competition_radar_score"],
+    "RESEARCH": ["research_project_count", "research_output_count", "research_score", "research_radar_score"],
+}
+LIST_FLAG_BY_MODULE = {
+    "GPA_GRADES": "can_view_gpa",
+    "SKILL_TAGS": "can_view_tags",
+    "COMPETITION": "can_view_comp",
+    "RESEARCH": "can_view_research",
+}
+
+
+def assert_wide_redaction(wide: dict, denied: set[str]):
+    for module, fields in WIDE_FIELDS_BY_MODULE.items():
+        for field in fields:
+            if module in denied:
+                assert wide[field] in (None, []), f"{wide['full_name']}: {field} leaks {module}"
+            else:
+                assert wide[field] is not None, f"{wide['full_name']}: {field} should stay visible"
+    # The composite index is a weighted sum of the four modules, so one denied module hides it too.
+    if denied:
+        assert wide["overall_index_score"] is None, f"{wide['full_name']}: overall_index_score leaks {denied}"
+    else:
+        assert wide["overall_index_score"] is not None
+
+
+def test_mentor_list_and_detail_hide_same_fields_and_composite_score():
+    wang_hdr = login_headers("mentor_wang")
+    rows = client.get("/api/profiles/students", headers=wang_hdr).json()["students"]
+    denied_by_student = {
+        row["student_id"]: {m for m, flag in LIST_FLAG_BY_MODULE.items() if not row[flag]} for row in rows
+    }
+    # Seed policies: these four hide GPA from mentor_wang, student 9 also hides research.
+    assert {sid: d for sid, d in denied_by_student.items() if d} == {
+        1: {"GPA_GRADES"},
+        3: {"GPA_GRADES"},
+        8: {"GPA_GRADES"},
+        9: {"GPA_GRADES", "RESEARCH"},
+    }
+
+    for row in rows:
+        denied = denied_by_student[row["student_id"]]
+        assert_wide_redaction(row, denied)
+        detail = client.get(f"/api/profiles/students/{row['student_id']}", headers=wang_hdr).json()
+        assert set(detail["privacy"]["denied_modules"]) - {"CONTACT"} == denied
+        assert_wide_redaction(detail["wide_profile"], denied)
+
+
+@pytest.mark.parametrize("denied_module", list(WIDE_FIELDS_BY_MODULE))
+def test_denying_any_single_scoring_module_hides_composite_score(denied_module: str):
+    stu_hdr = login_headers("stu_lin")
+    wang_hdr = login_headers("mentor_wang")
+    policies = client.get("/api/privacy/policies", headers=stu_hdr).json()["policies"]
+    policy_id = next(p["policy_id"] for p in policies if p["audience_type"] == "ALL_MENTORS")
+
+    def set_denied(module: str):
+        resp = client.put(
+            f"/api/privacy/policies/{policy_id}",
+            headers=stu_hdr,
+            json={
+                "audience_type": "ALL_MENTORS",
+                "specific_mentor_id": None,
+                "allow_gpa_grades": module != "GPA_GRADES",
+                "allow_skill_tags": module != "SKILL_TAGS",
+                "allow_competition": module != "COMPETITION",
+                "allow_research": module != "RESEARCH",
+                "allow_contact": False,
+                "valid_from": "2025-09-01 00:00:00",
+                "valid_until": "2027-09-01 00:00:00",
+                "is_active": True,
+            },
+        )
+        assert resp.status_code == 200, resp.text
+
+    set_denied(denied_module)
+    try:
+        rows = client.get("/api/profiles/students", headers=wang_hdr).json()["students"]
+        assert_wide_redaction(next(r for r in rows if r["student_id"] == 1), {denied_module})
+        detail = client.get("/api/profiles/students/1", headers=wang_hdr).json()
+        assert_wide_redaction(detail["wide_profile"], {denied_module})
+    finally:
+        set_denied("GPA_GRADES")  # seed state
+
+
+def test_student_list_order_does_not_reveal_ranking_to_mentors():
+    mentor_rows = client.get("/api/profiles/students", headers=login_headers("mentor_wang")).json()["students"]
+    student_nos = [r["student_no"] for r in mentor_rows]
+    assert student_nos == sorted(student_nos)
+
+    admin_rows = client.get("/api/profiles/students", headers=login_headers("admin")).json()["students"]
+    rank_keys = [(r["overall_index_score"], r["gpa"]) for r in admin_rows]
+    assert rank_keys == sorted(rank_keys, reverse=True)
+
+
+def test_authorized_viewers_still_get_full_profile():
+    for username in ("mentor_chen", "admin", "stu_lin"):
+        detail = client.get("/api/profiles/students/1", headers=login_headers(username)).json()
+        assert detail["privacy"]["denied_modules"] == []
+        assert_wide_redaction(detail["wide_profile"], set())
+
+    for username in ("mentor_chen", "admin"):
+        rows = client.get("/api/profiles/students", headers=login_headers(username)).json()["students"]
+        assert_wide_redaction(next(r for r in rows if r["student_id"] == 1), set())
+
+    own = client.get("/api/profiles/me", headers=login_headers("stu_lin")).json()
+    assert_wide_redaction(own["wide_profile"], set())
