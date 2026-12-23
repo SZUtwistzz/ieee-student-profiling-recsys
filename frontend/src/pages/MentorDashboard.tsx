@@ -8,7 +8,7 @@ import {
   StatusDot,
   type NavItem,
 } from '../components/ui';
-import type { AuthUser, TagCatalogItem } from '../types';
+import type { AuthUser, TagCatalogItem, WideProfile } from '../types';
 
 interface Props {
   user: AuthUser;
@@ -16,6 +16,10 @@ interface Props {
 }
 
 type MentorTab = 'candidates' | 'projects' | 'reviews';
+type StudentScope = 'matched' | 'all';
+
+/** Fields a mentor lacks permission for arrive as null. */
+type ListedStudent = WideProfile & { can_view_gpa: number };
 
 const MODULE_LABELS: Record<string, string> = {
   GPA_GRADES: '成绩与 GPA',
@@ -36,6 +40,8 @@ export function MentorDashboard({ user, onLogout }: Props) {
   const [tab, setTab] = useState<MentorTab>('candidates');
   const [loading, setLoading] = useState(true);
   const [overview, setOverview] = useState<any>(null);
+  const [scope, setScope] = useState<StudentScope>('matched');
+  const [allStudents, setAllStudents] = useState<ListedStudent[]>([]);
   const [selectedStudent, setSelectedStudent] = useState<any>(null);
   const [projectDrawerOpen, setProjectDrawerOpen] = useState(false);
   const [pendingReviews, setPendingReviews] = useState<any[]>([]);
@@ -57,12 +63,14 @@ export function MentorDashboard({ user, onLogout }: Props) {
   }
 
   async function loadAll() {
-    const [ov, rev, cat] = await Promise.all([
+    const [ov, list, rev, cat] = await Promise.all([
       apiRequest('/api/mentor/overview'),
+      apiRequest<{ students: ListedStudent[] }>('/api/profiles/students'),
       apiRequest('/api/tags/reviews/pending'),
       apiRequest('/api/tags/catalog'),
     ]);
     setOverview(ov);
+    setAllStudents(list.students.sort((a, b) => a.student_no.localeCompare(b.student_no)));
     setPendingReviews(rev.pending || []);
     setCatalog(cat.tags || []);
     setLoading(false);
@@ -147,6 +155,12 @@ export function MentorDashboard({ user, onLogout }: Props) {
   }
 
   const mentor = overview?.mentor;
+  const matched: any[] = overview?.matched_candidates || [];
+  const matchScore = new Map(matched.map((c) => [c.student_id, c.total_score]));
+  const listedStudents =
+    scope === 'matched'
+      ? matched.map((c) => ({ ...c, gpa: c.visible_gpa }))
+      : allStudents.map((s) => ({ ...s, total_score: matchScore.get(s.student_id) ?? null }));
   const navItems: NavItem[] = [
     { key: 'candidates', label: '候选学生', icon: Users },
     { key: 'projects', label: '科研课题', icon: BookOpen },
@@ -177,7 +191,7 @@ export function MentorDashboard({ user, onLogout }: Props) {
               <header className="flex flex-wrap items-end justify-between gap-4 pb-6 border-b border-line">
                 <div>
                   <h1 className="font-serif text-[28px] font-semibold tracking-[-0.02em] text-ink">
-                    高匹配候选学生
+                    {scope === 'matched' ? '高匹配候选学生' : '全部学生'}
                   </h1>
                   <p className="text-[13.5px] text-ink-secondary mt-1">
                     {mentor?.lab_name} · {mentor?.research_direction}
@@ -201,6 +215,35 @@ export function MentorDashboard({ user, onLogout }: Props) {
                 )}
               </header>
 
+              <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+                <div className="inline-flex bg-linen p-1 rounded-lg border border-line">
+                  {(
+                    [
+                      ['matched', '高匹配'],
+                      ['all', '全部学生'],
+                    ] as const
+                  ).map(([key, label]) => (
+                    <button
+                      key={key}
+                      aria-pressed={scope === key}
+                      onClick={() => setScope(key)}
+                      className={`px-3 py-1.5 rounded-md text-[13px] font-medium transition-colors duration-150 ${
+                        scope === key
+                          ? 'bg-ivory text-ink shadow-hairline'
+                          : 'text-ink-secondary hover:text-ink'
+                      }`}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+                <p className="text-[13px] text-ink-secondary">
+                  {scope === 'matched'
+                    ? '按匹配度排序，不含对你标记了不感兴趣的学生'
+                    : '按学号排列，未向你授权的内容会隐藏'}
+                </p>
+              </div>
+
               <section className="bg-ivory border border-line rounded-xl overflow-hidden">
                 <div className="overflow-x-auto">
                   <table className="w-full text-[13.5px] text-left">
@@ -214,7 +257,7 @@ export function MentorDashboard({ user, onLogout }: Props) {
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-line">
-                      {(overview?.matched_candidates || []).map((c: any) => (
+                      {listedStudents.map((c) => (
                         <tr
                           key={c.student_id}
                           onClick={() => inspectStudent(c.student_id)}
@@ -227,7 +270,7 @@ export function MentorDashboard({ user, onLogout }: Props) {
                           <td className="py-3.5 px-4 text-ink-secondary">{c.major_track}</td>
                           <td className="py-3.5 px-4 tabular-nums">
                             {c.can_view_gpa ? (
-                              <span className="font-medium text-ink">{c.visible_gpa}</span>
+                              <span className="font-medium text-ink">{c.gpa}</span>
                             ) : (
                               <span className="inline-flex items-center gap-1.5 text-[12.5px] text-ink-muted">
                                 <Lock className="w-3.5 h-3.5 stroke-[1.6]" />
@@ -236,9 +279,13 @@ export function MentorDashboard({ user, onLogout }: Props) {
                             )}
                           </td>
                           <td className="py-3.5 px-4">
-                            <span className="font-serif text-[18px] font-semibold tabular-nums text-clay">
-                              {c.total_score}
-                            </span>
+                            {c.total_score === null ? (
+                              <span className="text-[12.5px] text-ink-secondary">未进入候选</span>
+                            ) : (
+                              <span className="font-serif text-[18px] font-semibold tabular-nums text-clay">
+                                {c.total_score}
+                              </span>
+                            )}
                           </td>
                           <td className="py-3.5 px-6 text-right">
                             <button
