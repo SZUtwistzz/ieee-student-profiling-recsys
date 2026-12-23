@@ -2,19 +2,28 @@ import { useEffect, useMemo, useState } from 'react';
 import {
   Bookmark,
   Camera,
-  CheckCircle2,
+  Check,
+  Compass,
   Eye,
-  EyeOff,
+  Plus,
   RefreshCw,
   Send,
   Shield,
-  Sparkles,
-  Star,
   Tag,
   ThumbsDown,
+  ThumbsUp,
+  User,
 } from 'lucide-react';
 import { apiRequest } from '../api';
 import { EChartBox } from '../components/EChartBox';
+import {
+  AppShell,
+  SkeletonBlock,
+  SlideDrawer,
+  StatusDot,
+  ToggleSwitch,
+  type NavItem,
+} from '../components/ui';
 import type {
   AuthUser,
   PrivacyPolicy,
@@ -26,38 +35,75 @@ import type {
 
 interface Props {
   user: AuthUser;
+  onLogout: () => void;
 }
 
 type TabKey = 'profile' | 'recommendations' | 'tags' | 'privacy';
 
-const CAT_BADGE: Record<string, string> = {
-  COURSE: 'bg-sky-50 text-sky-700 border-sky-200',
-  SKILL: 'bg-indigo-50 text-indigo-700 border-indigo-200',
-  COMPETITION: 'bg-amber-50 text-amber-700 border-amber-200',
-  RESEARCH: 'bg-emerald-50 text-emerald-700 border-emerald-200',
-};
-
-const STATUS_BADGE: Record<string, { text: string; cls: string }> = {
-  APPROVED: { text: '已认证', cls: 'bg-emerald-100 text-emerald-800' },
-  PENDING: { text: '待审核', cls: 'bg-amber-100 text-amber-800' },
-  REVISION_REQUIRED: { text: '需补充材料', cls: 'bg-orange-100 text-orange-800' },
-  REJECTED: { text: '已驳回', cls: 'bg-red-100 text-red-700' },
-};
-
 const AUDIENCE_LABEL: Record<string, string> = {
   ALL_MENTORS: '全部导师',
-  MATCHED_MENTORS: '已匹配/意向导师',
+  MATCHED_MENTORS: '已匹配导师',
   SPECIFIC_MENTOR: '指定导师',
   PEERS: '同班同学',
 };
 
-export function StudentDashboard({ user }: Props) {
+const TAG_STATUS: Record<string, { label: string; tone: 'sage' | 'ochre' | 'rust' | 'neutral' }> = {
+  APPROVED: { label: '已认证', tone: 'sage' },
+  PENDING: { label: '审核中', tone: 'ochre' },
+  REVISION_REQUIRED: { label: '需补充', tone: 'ochre' },
+  REJECTED: { label: '未通过', tone: 'rust' },
+};
+
+const MODULE_LABELS: Record<string, string> = {
+  BASIC: '基本信息',
+  GPA_GRADES: '成绩与 GPA',
+  SKILL_TAGS: '技能标签',
+  COMPETITION: '竞赛经历',
+  RESEARCH: '科研经历',
+  CONTACT: '联系方式',
+};
+
+const ENUM_CN: Record<string, string> = {
+  NSFC: '国家自然科学基金',
+  KEY_LAB: '重点实验室课题',
+  ENTERPRISE: '校企联合课题',
+  UNDERGRAD_INNOVATION: '本科科研创新',
+  INTERNATIONAL: '国际级',
+  NATIONAL: '国家级',
+  PROVINCIAL: '省级',
+  UNIVERSITY: '校级',
+  SPECIAL: '特等奖',
+  FIRST: '一等奖',
+  SECOND: '二等奖',
+  THIRD: '三等奖',
+  PARTICIPATION: '参与奖',
+};
+
+function humanizeSubtitle(text: string): string {
+  return text.replace(
+    /\b(NSFC|KEY_LAB|ENTERPRISE|UNDERGRAD_INNOVATION|INTERNATIONAL|NATIONAL|PROVINCIAL|UNIVERSITY)\b/g,
+    (m) => ENUM_CN[m] || m
+  );
+}
+
+function formatModules(csv: string): string {
+  if (!csv) return '无';
+  return csv
+    .split(',')
+    .filter(Boolean)
+    .map((m) => MODULE_LABELS[m.trim()] || m.trim())
+    .join('、');
+}
+
+export function StudentDashboard({ user, onLogout }: Props) {
   const [tab, setTab] = useState<TabKey>('profile');
+  const [loading, setLoading] = useState(true);
   const [profileData, setProfileData] = useState<any>(null);
   const [snapshots, setSnapshots] = useState<ProfileSnapshot[]>([]);
   const [terms, setTerms] = useState<any[]>([]);
   const [recs, setRecs] = useState<RecommendationItem[]>([]);
-  const [recFilter, setRecFilter] = useState<'MENTOR' | 'PROJECT' | 'COMPETITION'>('PROJECT');
+  const [recFilter, setRecFilter] = useState<'PROJECT' | 'MENTOR' | 'COMPETITION'>('PROJECT');
+  const [selectedRec, setSelectedRec] = useState<RecommendationItem | null>(null);
   const [catalog, setCatalog] = useState<TagCatalogItem[]>([]);
   const [policies, setPolicies] = useState<PrivacyPolicy[]>([]);
   const [accessLogs, setAccessLogs] = useState<any[]>([]);
@@ -65,8 +111,12 @@ export function StudentDashboard({ user }: Props) {
   const [toast, setToast] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
+  // Drawers
+  const [snapshotDrawerOpen, setSnapshotDrawerOpen] = useState(false);
+  const [policyDrawerOpen, setPolicyDrawerOpen] = useState(false);
+
   // Forms
-  const [snapshotLabel, setSnapshotLabel] = useState('2025秋自定义成长快照');
+  const [snapshotLabel, setSnapshotLabel] = useState('2025秋阶段成长快照');
   const [selectedTagId, setSelectedTagId] = useState<number>(28);
   const [proficiency, setProficiency] = useState<number>(4);
   const [evidenceText, setEvidenceText] = useState('');
@@ -84,7 +134,7 @@ export function StudentDashboard({ user }: Props) {
 
   function showToast(msg: string) {
     setToast(msg);
-    setTimeout(() => setToast((cur) => (cur === msg ? null : cur)), 5000);
+    setTimeout(() => setToast((cur) => (cur === msg ? null : cur)), 3800);
   }
 
   async function loadAll() {
@@ -106,16 +156,18 @@ export function StudentDashboard({ user }: Props) {
     setPolicies(polRes.policies || []);
     setAccessLogs(logRes.access_logs || []);
     setMentors(mentorRes.mentors || []);
+    setLoading(false);
   }
 
   useEffect(() => {
-    loadAll().catch((e) => showToast(`加载失败: ${e.message}`));
+    loadAll().catch((e) => {
+      setLoading(false);
+      showToast(`数据加载失败：${e.message}`);
+    });
   }, []);
 
   const wide: WideProfile | null = profileData?.wide_profile || null;
-  const realtime = profileData?.realtime_view || null;
 
-  // Radar ECharts option comparing historical snapshots + live wide table
   const radarOption = useMemo(() => {
     if (!wide) return {};
     const seriesData: any[] = [];
@@ -129,8 +181,14 @@ export function StudentDashboard({ user }: Props) {
           s.research_radar_score,
         ],
         name: s.snapshot_label,
-        lineStyle: { type: idx === 0 ? 'dashed' : 'solid', width: 2 },
-        areaStyle: { opacity: 0.08 },
+        symbolSize: 4,
+        lineStyle: {
+          type: idx === 0 ? 'dashed' : 'solid',
+          width: 1.5,
+          color: idx === 0 ? '#87867F' : '#3D6B59',
+        },
+        itemStyle: { color: idx === 0 ? '#87867F' : '#3D6B59' },
+        areaStyle: { opacity: 0.04 },
       });
     });
     seriesData.push({
@@ -140,21 +198,32 @@ export function StudentDashboard({ user }: Props) {
         wide.competition_radar_score ?? 0,
         wide.research_radar_score ?? 0,
       ],
-      name: `当前宽表 (v${wide.version_no})`,
-      lineStyle: { width: 3, color: '#1d4ed8' },
-      itemStyle: { color: '#1d4ed8' },
-      areaStyle: { opacity: 0.2, color: '#3b82f6' },
+      name: '当前画像',
+      symbolSize: 5,
+      lineStyle: { width: 2.5, color: '#D97757' },
+      itemStyle: { color: '#D97757' },
+      areaStyle: { opacity: 0.14, color: '#D97757' },
     });
 
     return {
-      tooltip: { trigger: 'item' },
-      legend: { bottom: 0, textStyle: { fontSize: 11 } },
+      tooltip: {
+        trigger: 'item',
+        backgroundColor: '#141413',
+        borderWidth: 0,
+        textStyle: { color: '#FAF9F5', fontSize: 12 },
+      },
+      legend: { bottom: 0, icon: 'circle', itemWidth: 8, itemHeight: 8, textStyle: { fontSize: 12, color: '#5E5D59' } },
       radar: {
         radius: '62%',
+        splitNumber: 4,
+        axisName: { color: '#5E5D59', fontSize: 12 },
+        splitLine: { lineStyle: { color: '#E8E6DC' } },
+        splitArea: { areaStyle: { color: ['#FFFFFF', '#FAF9F5'] } },
+        axisLine: { lineStyle: { color: '#E8E6DC' } },
         indicator: [
-          { name: '学业能力', max: 100 },
+          { name: '学业基础', max: 100 },
           { name: '工程技能', max: 100 },
-          { name: '竞赛竞争力', max: 100 },
+          { name: '学科竞赛', max: 100 },
           { name: '科研潜力', max: 100 },
         ],
       },
@@ -162,39 +231,58 @@ export function StudentDashboard({ user }: Props) {
     };
   }, [wide, snapshots]);
 
-  // Longitudinal growth line chart across snapshots
   const growthOption = useMemo(() => {
     const labels = snapshots.map((s) => s.snapshot_label);
     return {
-      tooltip: { trigger: 'axis' },
-      legend: { bottom: 0, textStyle: { fontSize: 11 } },
-      grid: { top: 24, left: 42, right: 20, bottom: 42 },
-      xAxis: { type: 'category', data: labels, axisLabel: { fontSize: 11 } },
-      yAxis: { type: 'value', min: 0, max: 100 },
+      tooltip: {
+        trigger: 'axis',
+        backgroundColor: '#141413',
+        borderWidth: 0,
+        textStyle: { color: '#FAF9F5', fontSize: 12 },
+      },
+      legend: { bottom: 0, icon: 'circle', itemWidth: 8, itemHeight: 8, textStyle: { fontSize: 12, color: '#5E5D59' } },
+      grid: { top: 20, left: 36, right: 16, bottom: 44 },
+      xAxis: {
+        type: 'category',
+        data: labels,
+        axisLine: { lineStyle: { color: '#E8E6DC' } },
+        axisTick: { show: false },
+        axisLabel: { color: '#5E5D59', fontSize: 11.5 },
+      },
+      yAxis: {
+        type: 'value',
+        min: 0,
+        max: 100,
+        splitLine: { lineStyle: { color: '#EFECE3' } },
+        axisLabel: { color: '#87867F', fontSize: 11 },
+      },
       series: [
         {
-          name: '综合画像指数',
+          name: '综合指数',
           type: 'line',
-          smooth: true,
+          smooth: 0.3,
+          symbolSize: 6,
           data: snapshots.map((s) => s.overall_index_score),
-          lineStyle: { width: 3, color: '#1d4ed8' },
-          itemStyle: { color: '#1d4ed8' },
+          lineStyle: { width: 2.5, color: '#D97757' },
+          itemStyle: { color: '#D97757' },
         },
         {
-          name: '科研潜力分',
+          name: '科研潜力',
           type: 'line',
-          smooth: true,
+          smooth: 0.3,
+          symbolSize: 5,
           data: snapshots.map((s) => s.research_radar_score),
-          lineStyle: { width: 2, color: '#10b981' },
-          itemStyle: { color: '#10b981' },
+          lineStyle: { width: 2, color: '#3D6B59' },
+          itemStyle: { color: '#3D6B59' },
         },
         {
-          name: '工程技能分',
+          name: '工程技能',
           type: 'line',
-          smooth: true,
+          smooth: 0.3,
+          symbolSize: 5,
           data: snapshots.map((s) => s.skill_radar_score),
-          lineStyle: { width: 2, color: '#6366f1' },
-          itemStyle: { color: '#6366f1' },
+          lineStyle: { width: 1.75, color: '#4A5568' },
+          itemStyle: { color: '#4A5568' },
         },
       ],
     };
@@ -203,35 +291,37 @@ export function StudentDashboard({ user }: Props) {
   async function handleRefreshWide() {
     setBusy(true);
     try {
-      const res = await apiRequest('/api/profiles/refresh', {
+      await apiRequest('/api/profiles/refresh', {
         method: 'POST',
         body: JSON.stringify({ student_id: user.student_id }),
       });
       await loadAll();
-      showToast(`已执行存储过程 sp_refresh_student_profile_wide (${res.elapsed_ms}ms)，宽表版本升级至 v${res.result?.version_no}`);
+      showToast('个人画像已更新至最新状态');
     } catch (e: any) {
-      showToast(`刷新失败: ${e.message}`);
+      showToast(`更新失败：${e.message}`);
     } finally {
       setBusy(false);
     }
   }
 
-  async function handleCreateSnapshot() {
+  async function handleCreateSnapshot(e: React.FormEvent) {
+    e.preventDefault();
     if (!snapshotLabel.trim()) return;
     setBusy(true);
     try {
       const currentTerm = terms.find((t) => t.is_current === 1) || terms[terms.length - 1];
-      const res = await apiRequest('/api/profiles/snapshots', {
+      await apiRequest('/api/profiles/snapshots', {
         method: 'POST',
         body: JSON.stringify({
           term_id: currentTerm?.term_id || 3,
           snapshot_label: snapshotLabel.trim(),
         }),
       });
+      setSnapshotDrawerOpen(false);
       await loadAll();
-      showToast(`已调用 sp_create_profile_snapshot (${res.elapsed_ms}ms) 固化快照「${snapshotLabel.trim()}」`);
+      showToast(`已保存成长快照「${snapshotLabel.trim()}」`);
     } catch (e: any) {
-      showToast(`创建快照失败: ${e.message}`);
+      showToast(`保存失败：${e.message}`);
     } finally {
       setBusy(false);
     }
@@ -244,7 +334,7 @@ export function StudentDashboard({ user }: Props) {
   ) {
     setBusy(true);
     try {
-      await apiRequest('/api/recommendations/feedback', {
+      const res = await apiRequest('/api/recommendations/feedback', {
         method: 'POST',
         body: JSON.stringify({
           rec_id: rec.rec_id,
@@ -252,15 +342,26 @@ export function StudentDashboard({ user }: Props) {
           target_id: rec.target_id,
           action_type,
           rating_value: rating_value ?? null,
-          dwell_seconds: action_type === 'CLICK' ? 65 : 120,
-          feedback_note: `学生端执行 ${action_type} 交互`,
+          dwell_seconds: action_type === 'CLICK' ? 60 : 120,
         }),
       });
       const recRes = await apiRequest('/api/recommendations/my');
       setRecs(recRes.recommendations || []);
-      showToast(`已写入 rec_feedback_log 并触发 trg_rec_feedback_after_insert (${action_type})`);
+      if (selectedRec && selectedRec.rec_id === rec.rec_id && res.updated_recommendation) {
+        setSelectedRec(res.updated_recommendation);
+      }
+      const msgMap: Record<string, string> = {
+        CLICK: '已打开详情',
+        BOOKMARK: '已收藏到意向清单',
+        APPLY: '已提交科研意向申请',
+        RATE: '感谢反馈，推荐结果将持续优化',
+        DISMISS: '已降低此类推荐优先级',
+      };
+      if (action_type !== 'CLICK') {
+        showToast(msgMap[action_type]);
+      }
     } catch (e: any) {
-      showToast(`反馈提交失败: ${e.message}`);
+      showToast(`操作失败：${e.message}`);
     } finally {
       setBusy(false);
     }
@@ -283,9 +384,9 @@ export function StudentDashboard({ user }: Props) {
       setEvidenceText('');
       setEvidenceUrl('');
       await loadAll();
-      showToast('已提交自报标签申请，进入待审核队列（学业中心管理员或导师审核后自动刷新宽表与推荐）');
+      showToast('标签申请已提交，等待导师或学业中心审核');
     } catch (e: any) {
-      showToast(`提交失败: ${e.message}`);
+      showToast(`提交失败：${e.message}`);
     } finally {
       setBusy(false);
     }
@@ -294,26 +395,25 @@ export function StudentDashboard({ user }: Props) {
   async function togglePolicyFlag(pol: PrivacyPolicy, field: keyof PrivacyPolicy) {
     setBusy(true);
     try {
-      const updated = {
-        audience_type: pol.audience_type,
-        specific_mentor_id: pol.specific_mentor_id,
-        allow_gpa_grades: Boolean(field === 'allow_gpa_grades' ? !pol.allow_gpa_grades : pol.allow_gpa_grades),
-        allow_skill_tags: Boolean(field === 'allow_skill_tags' ? !pol.allow_skill_tags : pol.allow_skill_tags),
-        allow_competition: Boolean(field === 'allow_competition' ? !pol.allow_competition : pol.allow_competition),
-        allow_research: Boolean(field === 'allow_research' ? !pol.allow_research : pol.allow_research),
-        allow_contact: Boolean(field === 'allow_contact' ? !pol.allow_contact : pol.allow_contact),
-        valid_from: pol.valid_from,
-        valid_until: pol.valid_until,
-        is_active: Boolean(pol.is_active),
-      };
       await apiRequest(`/api/privacy/policies/${pol.policy_id}`, {
         method: 'PUT',
-        body: JSON.stringify(updated),
+        body: JSON.stringify({
+          audience_type: pol.audience_type,
+          specific_mentor_id: pol.specific_mentor_id,
+          allow_gpa_grades: Boolean(field === 'allow_gpa_grades' ? !pol.allow_gpa_grades : pol.allow_gpa_grades),
+          allow_skill_tags: Boolean(field === 'allow_skill_tags' ? !pol.allow_skill_tags : pol.allow_skill_tags),
+          allow_competition: Boolean(field === 'allow_competition' ? !pol.allow_competition : pol.allow_competition),
+          allow_research: Boolean(field === 'allow_research' ? !pol.allow_research : pol.allow_research),
+          allow_contact: Boolean(field === 'allow_contact' ? !pol.allow_contact : pol.allow_contact),
+          valid_from: pol.valid_from,
+          valid_until: pol.valid_until,
+          is_active: Boolean(pol.is_active),
+        }),
       });
       await loadAll();
-      showToast('隐私授权策略已实时更新，导师端视角立即按最新策略生效！');
+      showToast('隐私授权设置已生效');
     } catch (e: any) {
-      showToast(`更新失败: ${e.message}`);
+      showToast(`更新失败：${e.message}`);
     } finally {
       setBusy(false);
     }
@@ -334,641 +434,789 @@ export function StudentDashboard({ user }: Props) {
           is_active: true,
         }),
       });
+      setPolicyDrawerOpen(false);
       await loadAll();
-      showToast('新增隐私授权策略成功！');
+      showToast('已添加新的隐私授权规则');
     } catch (e: any) {
-      showToast(`创建失败: ${e.message}`);
+      showToast(`添加失败：${e.message}`);
     } finally {
       setBusy(false);
     }
   }
 
+  const navItems: NavItem[] = [
+    { key: 'profile', label: '个人画像', icon: User },
+    { key: 'recommendations', label: '科研推荐', icon: Compass },
+    { key: 'tags', label: '标签管理', icon: Tag, badge: wide?.pending_tag_count || 0 },
+    { key: 'privacy', label: '隐私与访问', icon: Shield },
+  ];
+
   const filteredRecs = recs.filter((r) => r.target_type === recFilter);
 
   return (
-    <div className="space-y-6">
-      {toast && (
-        <div className="bg-ieee-900 text-white text-xs px-4 py-3 rounded-xl shadow-md flex items-center justify-between">
-          <span>{toast}</span>
-          <button onClick={() => setToast(null)} className="text-blue-200 hover:text-white ml-4">
-            关闭
-          </button>
-        </div>
-      )}
-
-      {/* Sub-navigation */}
-      <div className="flex flex-wrap gap-2 bg-white p-1.5 rounded-xl border border-slate-200 shadow-sm">
-        {[
-          { key: 'profile', label: '360° 画像与多期快照', icon: Sparkles },
-          { key: 'recommendations', label: '科研推荐打分 (导师/课题/竞赛)', icon: Star },
-          { key: 'tags', label: '四维标签与申报', icon: Tag },
-          { key: 'privacy', label: '隐私授权与访问审计', icon: Shield },
-        ].map(({ key, label, icon: Icon }) => (
-          <button
-            key={key}
-            onClick={() => setTab(key as TabKey)}
-            className={`flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-medium transition ${
-              tab === key
-                ? 'bg-ieee-700 text-white shadow-sm'
-                : 'text-slate-600 hover:bg-slate-100'
-            }`}
-          >
-            <Icon className="w-4 h-4" />
-            {label}
-          </button>
-        ))}
-      </div>
-
-      {/* TAB 1: Profile & Snapshots */}
-      {tab === 'profile' && wide && (
+    <AppShell
+      user={user}
+      roleLabel={user.major_track || 'IEEE 荣誉班学生'}
+      navItems={navItems}
+      activeKey={tab}
+      onSelectNav={(k) => setTab(k as TabKey)}
+      onLogout={onLogout}
+      toast={toast}
+      onDismissToast={() => setToast(null)}
+    >
+      {loading ? (
         <div className="space-y-6">
-          {/* KPI Strip */}
-          <div className="grid grid-cols-2 lg:grid-cols-5 gap-4">
-            <div className="bg-white rounded-xl border border-slate-200 p-4">
-              <div className="text-xs text-slate-500">综合画像指数</div>
-              <div className="text-2xl font-bold text-ieee-700 mt-1">{wide.overall_index_score}</div>
-              <div className="text-[11px] text-slate-400 mt-1">宽表版本 v{wide.version_no}</div>
-            </div>
-            <div className="bg-white rounded-xl border border-slate-200 p-4">
-              <div className="text-xs text-slate-500">加权平均 GPA</div>
-              <div className="text-2xl font-bold text-slate-900 mt-1">{wide.gpa?.toFixed(2)}</div>
-              <div className="text-[11px] text-emerald-600 mt-1">
-                实时视图核对: {realtime?.realtime_gpa?.toFixed(2)} ({wide.is_dirty ? '待刷新' : '一致'})
-              </div>
-            </div>
-            <div className="bg-white rounded-xl border border-slate-200 p-4">
-              <div className="text-xs text-slate-500">已认证 / 待审标签</div>
-              <div className="text-2xl font-bold text-indigo-700 mt-1">
-                {wide.approved_tag_count} <span className="text-sm text-amber-600">/ {wide.pending_tag_count}</span>
-              </div>
-              <div className="text-[11px] text-slate-400 mt-1">仅认证标签参与推荐打分</div>
-            </div>
-            <div className="bg-white rounded-xl border border-slate-200 p-4">
-              <div className="text-xs text-slate-500">学科竞赛获奖</div>
-              <div className="text-2xl font-bold text-amber-600 mt-1">{wide.competition_count} 项</div>
-              <div className="text-[11px] text-slate-400 mt-1">竞赛竞争力 {wide.competition_radar_score} 分</div>
-            </div>
-            <div className="bg-white rounded-xl border border-slate-200 p-4">
-              <div className="text-xs text-slate-500">科研课题 / 产出</div>
-              <div className="text-2xl font-bold text-emerald-700 mt-1">
-                {wide.research_project_count} / {wide.research_output_count}
-              </div>
-              <div className="text-[11px] text-slate-400 mt-1">科研潜力 {wide.research_radar_score} 分</div>
-            </div>
+          <SkeletonBlock className="h-12 w-64" />
+          <div className="grid grid-cols-4 gap-4">
+            <SkeletonBlock className="h-24" />
+            <SkeletonBlock className="h-24" />
+            <SkeletonBlock className="h-24" />
+            <SkeletonBlock className="h-24" />
           </div>
-
-          {/* Action Bar: Refresh Wide Table & Create Snapshot */}
-          <div className="bg-white rounded-xl border border-slate-200 p-4 flex flex-wrap items-center justify-between gap-4">
-            <div className="flex items-center gap-3">
-              <button
-                onClick={handleRefreshWide}
-                disabled={busy}
-                className="inline-flex items-center gap-2 px-4 py-2 bg-ieee-700 hover:bg-ieee-800 text-white text-xs font-semibold rounded-lg transition disabled:opacity-50"
-              >
-                <RefreshCw className="w-3.5 h-3.5" />
-                刷新物理画像宽表 (sp_refresh_student_profile_wide)
-              </button>
-              <span className="text-xs text-slate-500">最近刷新：{wide.last_refreshed_at}</span>
-            </div>
-            <div className="flex items-center gap-2">
-              <input
-                value={snapshotLabel}
-                onChange={(e) => setSnapshotLabel(e.target.value)}
-                className="px-3 py-1.5 text-xs border border-slate-300 rounded-lg w-52"
-                placeholder="输入快照名称"
-              />
-              <button
-                onClick={handleCreateSnapshot}
-                disabled={busy}
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold rounded-lg transition"
-              >
-                <Camera className="w-3.5 h-3.5" />
-                固化新画像快照
-              </button>
-            </div>
-          </div>
-
-          {/* ECharts Row */}
-          <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-            <div className="bg-white rounded-xl border border-slate-200 p-5">
-              <h3 className="text-sm font-bold text-slate-800 mb-1">四维能力画像雷达图（当前宽表 vs 历史快照）</h3>
-              <p className="text-xs text-slate-500 mb-3">直接读取 `student_profile_wide` 与 `student_profile_snapshot`</p>
-              <EChartBox option={radarOption} height={310} />
-            </div>
-            <div className="bg-white rounded-xl border border-slate-200 p-5">
-              <h3 className="text-sm font-bold text-slate-800 mb-1">跨学期成长轨迹（画像快照纵览）</h3>
-              <p className="text-xs text-slate-500 mb-3">追踪 2024秋 → 2025春 → 2025秋 综合能力演进</p>
-              <EChartBox option={growthOption} height={310} />
-            </div>
-          </div>
-
-          {/* Snapshot Delta Table */}
-          <div className="bg-white rounded-xl border border-slate-200 p-5">
-            <h3 className="text-sm font-bold text-slate-800 mb-3">历次画像快照明细对比</h3>
-            <div className="overflow-x-auto">
-              <table className="w-full text-xs text-left">
-                <thead className="bg-slate-50 text-slate-600 border-y border-slate-200">
-                  <tr>
-                    <th className="py-2.5 px-3">学期</th>
-                    <th className="py-2.5 px-3">快照标签</th>
-                    <th className="py-2.5 px-3">GPA</th>
-                    <th className="py-2.5 px-3">认证标签</th>
-                    <th className="py-2.5 px-3">竞赛 / 科研</th>
-                    <th className="py-2.5 px-3">四维雷达 (学/技/竞/研)</th>
-                    <th className="py-2.5 px-3">综合指数</th>
-                    <th className="py-2.5 px-3">固化时间</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100">
-                  {snapshots.map((s) => (
-                    <tr key={s.snapshot_id} className="hover:bg-slate-50">
-                      <td className="py-2.5 px-3 font-mono">{s.term_code}</td>
-                      <td className="py-2.5 px-3 font-semibold text-slate-800">{s.snapshot_label}</td>
-                      <td className="py-2.5 px-3">{s.gpa.toFixed(2)}</td>
-                      <td className="py-2.5 px-3">{s.approved_tag_count} 个</td>
-                      <td className="py-2.5 px-3">{s.competition_count} / {s.research_project_count}</td>
-                      <td className="py-2.5 px-3 font-mono text-slate-600">
-                        {s.academic_radar_score} / {s.skill_radar_score} / {s.competition_radar_score} / {s.research_radar_score}
-                      </td>
-                      <td className="py-2.5 px-3 font-bold text-ieee-700">{s.overall_index_score}</td>
-                      <td className="py-2.5 px-3 text-slate-400">{s.snapshot_time}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          </div>
-
-          {/* Courses / Research / Competitions Summary */}
-          <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-            <div className="bg-white rounded-xl border border-slate-200 p-5">
-              <h3 className="text-sm font-bold text-slate-800 mb-3">核心荣誉课程成绩</h3>
-              <div className="space-y-2">
-                {(profileData?.grades || []).map((g: any) => (
-                  <div key={g.grade_id} className="flex items-center justify-between text-xs py-2 border-b border-slate-100 last:border-0">
-                    <div>
-                      <span className="font-semibold text-slate-800">{g.course_name}</span>
-                      <span className="text-slate-400 ml-2">{g.term_code} · {g.credits} 学分</span>
-                    </div>
-                    <div className="font-mono">
-                      <span className="font-bold text-slate-900">{g.numeric_score}</span>
-                      <span className="text-ieee-700 ml-2">GP {g.grade_point}</span>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            </div>
-            <div className="bg-white rounded-xl border border-slate-200 p-5">
-              <h3 className="text-sm font-bold text-slate-800 mb-3">科研经历与学科竞赛成果</h3>
-              <div className="space-y-3">
-                {(profileData?.research || []).map((r: any) => (
-                  <div key={r.res_rec_id} className="p-3 rounded-lg bg-emerald-50/60 border border-emerald-200 text-xs">
-                    <div className="font-semibold text-emerald-900">{r.project_title}</div>
-                    <div className="text-emerald-700 mt-1">
-                      导师: {r.mentor_name} · 角色: {r.contribution_role} · 折算分 {r.research_score}
-                    </div>
-                    {r.output_title && <div className="text-slate-600 mt-1">代表产出: {r.output_title}</div>}
-                  </div>
-                ))}
-                {(profileData?.competitions || []).map((c: any) => (
-                  <div key={c.comp_rec_id} className="p-3 rounded-lg bg-amber-50/60 border border-amber-200 text-xs">
-                    <div className="font-semibold text-amber-900">{c.comp_name}</div>
-                    <div className="text-amber-700 mt-1">
-                      级别: {c.comp_level} · 奖项: {c.award_tier} · 角色: {c.role_in_team} · 折算分 {c.award_score}
-                    </div>
-                  </div>
-                ))}
-              </div>
-            </div>
-          </div>
+          <SkeletonBlock className="h-80" />
         </div>
-      )}
+      ) : (
+        <>
+          {/* TAB 1: Profile & Longitudinal Snapshots */}
+          {tab === 'profile' && wide && (
+            <div className="space-y-8">
+              <header className="flex flex-wrap items-end justify-between gap-4 pb-6 border-b border-line">
+                <div>
+                  <h1 className="font-serif text-[28px] font-semibold tracking-[-0.02em] text-ink">
+                    {wide.full_name}的学术画像
+                  </h1>
+                  <p className="text-[13.5px] text-ink-secondary mt-1">
+                    {wide.major_track} · {wide.grade_year} 级 · {wide.student_no}
+                  </p>
+                </div>
+                <div className="flex items-center gap-2.5">
+                  <button
+                    onClick={handleRefreshWide}
+                    disabled={busy}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-ivory hover:bg-oat border border-line text-[13px] font-medium text-ink transition-colors duration-150 disabled:opacity-50"
+                  >
+                    <RefreshCw className="w-3.5 h-3.5 stroke-[1.6]" />
+                    更新画像
+                  </button>
+                  <button
+                    onClick={() => setSnapshotDrawerOpen(true)}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-clay hover:bg-clay-hover text-ivory text-[13px] font-medium transition-colors duration-150"
+                  >
+                    <Camera className="w-3.5 h-3.5 stroke-[1.6]" />
+                    保存快照
+                  </button>
+                </div>
+              </header>
 
-      {/* TAB 2: Explainable Recommendations */}
-      {tab === 'recommendations' && (
-        <div className="space-y-5">
-          <div className="bg-white rounded-xl border border-slate-200 p-4 flex flex-wrap items-center justify-between gap-3">
-            <div className="flex gap-2">
-              {[
-                { key: 'PROJECT', label: '推荐科研课题' },
-                { key: 'MENTOR', label: '推荐科研导师' },
-                { key: 'COMPETITION', label: '推荐学科竞赛' },
-              ].map((item) => (
-                <button
-                  key={item.key}
-                  onClick={() => setRecFilter(item.key as any)}
-                  className={`px-4 py-1.5 rounded-lg text-xs font-semibold transition ${
-                    recFilter === item.key
-                      ? 'bg-ieee-700 text-white'
-                      : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
-                  }`}
-                >
-                  {item.label}
-                </button>
-              ))}
+              {/* Editorial Metric Strip */}
+              <section className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+                {[
+                  { label: '综合画像指数', value: wide.overall_index_score.toFixed(1), accent: true },
+                  { label: '加权平均 GPA', value: wide.gpa?.toFixed(2) ?? '—' },
+                  { label: '已认证能力标签', value: `${wide.approved_tag_count ?? 0}` },
+                  {
+                    label: '竞赛与科研经历',
+                    value: `${(wide.competition_count ?? 0) + (wide.research_project_count ?? 0)} 项`,
+                  },
+                ].map((m) => (
+                  <div key={m.label} className="bg-ivory border border-line rounded-xl px-5 py-4">
+                    <div className="text-[12px] text-ink-muted">{m.label}</div>
+                    <div
+                      className={`font-serif text-[28px] font-semibold tabular-nums mt-1 tracking-[-0.02em] ${
+                        m.accent ? 'text-clay' : 'text-ink'
+                      }`}
+                    >
+                      {m.value}
+                    </div>
+                  </div>
+                ))}
+              </section>
+
+              {/* Charts Row */}
+              <section className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+                <div className="bg-ivory border border-line rounded-xl p-6">
+                  <h2 className="font-serif text-[17px] font-semibold text-ink mb-4">四维能力对比</h2>
+                  <EChartBox option={radarOption} height={300} />
+                </div>
+                <div className="bg-ivory border border-line rounded-xl p-6">
+                  <h2 className="font-serif text-[17px] font-semibold text-ink mb-4">跨学期成长轨迹</h2>
+                  <EChartBox option={growthOption} height={300} />
+                </div>
+              </section>
+
+              {/* Longitudinal Snapshots Table */}
+              <section className="bg-ivory border border-line rounded-xl overflow-hidden">
+                <div className="px-6 py-4 border-b border-line flex items-center justify-between">
+                  <h2 className="font-serif text-[17px] font-semibold text-ink">历史画像快照</h2>
+                  <span className="text-[12px] text-ink-muted tabular-nums">共 {snapshots.length} 期</span>
+                </div>
+                <div className="overflow-x-auto">
+                  <table className="w-full text-[13px] text-left">
+                    <thead className="bg-linen text-ink-secondary border-b border-line">
+                      <tr>
+                        <th className="py-2.5 px-6 font-medium">快照名称</th>
+                        <th className="py-2.5 px-4 font-medium">学期</th>
+                        <th className="py-2.5 px-4 font-medium">GPA</th>
+                        <th className="py-2.5 px-4 font-medium">认证标签</th>
+                        <th className="py-2.5 px-4 font-medium">四维分（学 / 技 / 竞 / 研）</th>
+                        <th className="py-2.5 px-6 font-medium text-right">综合指数</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-line">
+                      {snapshots.map((s) => (
+                        <tr key={s.snapshot_id} className="hover:bg-parchment/70 transition-colors">
+                          <td className="py-3 px-6 font-medium text-ink">{s.snapshot_label}</td>
+                          <td className="py-3 px-4 text-ink-secondary tabular-nums">{s.term_code}</td>
+                          <td className="py-3 px-4 tabular-nums">{s.gpa.toFixed(2)}</td>
+                          <td className="py-3 px-4 tabular-nums">{s.approved_tag_count}</td>
+                          <td className="py-3 px-4 tabular-nums text-ink-secondary">
+                            {s.academic_radar_score} / {s.skill_radar_score} / {s.competition_radar_score} / {s.research_radar_score}
+                          </td>
+                          <td className="py-3 px-6 text-right font-semibold tabular-nums text-clay">
+                            {s.overall_index_score}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </section>
+
+              {/* Courses & Experiences */}
+              <section className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+                <div className="bg-ivory border border-line rounded-xl p-6">
+                  <h2 className="font-serif text-[17px] font-semibold text-ink mb-4">核心课程成绩</h2>
+                  <div className="divide-y divide-line">
+                    {(profileData?.grades || []).map((g: any) => (
+                      <div key={g.grade_id} className="py-3 flex items-center justify-between gap-4 text-[13.5px]">
+                        <div className="min-w-0">
+                          <div className="font-medium text-ink truncate">{g.course_name}</div>
+                          <div className="text-[12px] text-ink-muted mt-0.5 tabular-nums">
+                            {g.term_code} · {g.credits} 学分
+                          </div>
+                        </div>
+                        <div className="text-right shrink-0 tabular-nums">
+                          <span className="font-semibold text-ink">{g.numeric_score}</span>
+                          <span className="text-[12px] text-ink-muted ml-2">GP {g.grade_point}</span>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="bg-ivory border border-line rounded-xl p-6">
+                  <h2 className="font-serif text-[17px] font-semibold text-ink mb-4">科研与竞赛经历</h2>
+                  <div className="space-y-4">
+                    {(profileData?.research || []).map((r: any) => (
+                      <div key={r.res_rec_id} className="pb-4 border-b border-line last:border-0 last:pb-0">
+                        <div className="flex items-start justify-between gap-3">
+                          <div className="text-[14px] font-medium text-ink">{r.project_title}</div>
+                          <StatusDot tone="sage" label="科研" />
+                        </div>
+                        <div className="text-[12.5px] text-ink-secondary mt-1">
+                          指导教师：{r.mentor_name}
+                        </div>
+                        {r.output_title && (
+                          <div className="text-[12.5px] text-ink-muted mt-1">{r.output_title}</div>
+                        )}
+                      </div>
+                    ))}
+                    {(profileData?.competitions || []).map((c: any) => (
+                      <div key={c.comp_rec_id} className="pb-4 border-b border-line last:border-0 last:pb-0">
+                        <div className="flex items-start justify-between gap-3">
+                          <div className="text-[14px] font-medium text-ink">{c.comp_name}</div>
+                          <StatusDot tone="ochre" label="竞赛" />
+                        </div>
+                        <div className="text-[12.5px] text-ink-secondary mt-1">
+                          {ENUM_CN[c.comp_level] || c.comp_level} · {ENUM_CN[c.award_tier] || c.award_tier}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              </section>
             </div>
-            <button
-              onClick={async () => {
-                setBusy(true);
-                try {
-                  const res = await apiRequest('/api/recommendations/recompute', {
-                    method: 'POST',
-                    body: JSON.stringify({ target_type: recFilter }),
-                  });
-                  await loadAll();
-                  showToast(`已调用 sp_compute_recommendations(${recFilter}) 完成重算 (${res.elapsed_ms}ms)`);
-                } finally {
-                  setBusy(false);
-                }
-              }}
-              disabled={busy}
-              className="inline-flex items-center gap-1.5 px-3.5 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold rounded-lg"
-            >
-              <RefreshCw className="w-3.5 h-3.5" />
-              重新计算推荐打分
-            </button>
-          </div>
+          )}
 
-          <div className="grid grid-cols-1 gap-4">
-            {filteredRecs.map((rec) => (
-              <div
-                key={rec.rec_id}
-                className={`bg-white rounded-xl border p-5 transition ${
-                  rec.is_dismissed ? 'border-slate-200 opacity-60 bg-slate-50' : 'border-slate-200 shadow-sm'
-                }`}
-              >
-                <div className="flex flex-wrap items-start justify-between gap-4">
-                  <div className="space-y-1 max-w-2xl">
-                    <div className="flex items-center gap-2">
-                      <span className="px-2 py-0.5 rounded bg-ieee-700 text-white text-xs font-bold">
-                        Top #{rec.rank_no}
-                      </span>
-                      <h4 className="text-base font-bold text-slate-900">{rec.target_name}</h4>
-                      {rec.latest_action !== 'NONE' && (
-                        <span className="text-[11px] px-2 py-0.5 rounded-full bg-slate-100 text-slate-600 border">
-                          最近交互: {rec.latest_action} (点击 {rec.click_count})
-                        </span>
-                      )}
-                      {rec.is_dismissed === 1 && (
-                        <span className="text-[11px] px-2 py-0.5 rounded-full bg-red-100 text-red-700">已屏蔽</span>
-                      )}
-                    </div>
-                    <p className="text-xs text-slate-500">{rec.target_subtitle}</p>
-                    <p className="text-xs text-slate-700 bg-blue-50/70 border border-blue-100 rounded-lg px-3 py-2 mt-2">
-                      <span className="font-semibold text-ieee-800">可解释推荐理由：</span>
-                      {rec.explanation_text}
-                    </p>
-                  </div>
-                  <div className="text-right">
-                    <div className="text-xs text-slate-500">推荐综合总分</div>
-                    <div className="text-3xl font-extrabold text-ieee-700">{rec.total_score}</div>
-                    <div className="text-[11px] text-slate-400">规则: {rec.rule_code}</div>
-                  </div>
+          {/* TAB 2: Explainable Recommendations */}
+          {tab === 'recommendations' && (
+            <div className="space-y-6">
+              <header className="flex flex-wrap items-end justify-between gap-4 pb-6 border-b border-line">
+                <div>
+                  <h1 className="font-serif text-[28px] font-semibold tracking-[-0.02em] text-ink">
+                    个性化科研推荐
+                  </h1>
+                  <p className="text-[13.5px] text-ink-secondary mt-1">
+                    基于已认证能力标签、学业背景与历史偏好的综合匹配排序
+                  </p>
                 </div>
+                <div className="flex items-center gap-2.5">
+                  <div className="inline-flex bg-linen p-1 rounded-lg border border-line">
+                    {(
+                      [
+                        ['PROJECT', '科研课题'],
+                        ['MENTOR', '科研导师'],
+                        ['COMPETITION', '学科竞赛'],
+                      ] as const
+                    ).map(([key, label]) => (
+                      <button
+                        key={key}
+                        onClick={() => setRecFilter(key)}
+                        className={`px-3 py-1.5 rounded-md text-[13px] font-medium transition-colors duration-150 ${
+                          recFilter === key
+                            ? 'bg-ivory text-ink shadow-hairline'
+                            : 'text-ink-secondary hover:text-ink'
+                        }`}
+                      >
+                        {label}
+                      </button>
+                    ))}
+                  </div>
+                  <button
+                    disabled={busy}
+                    onClick={async () => {
+                      setBusy(true);
+                      try {
+                        await apiRequest('/api/recommendations/recompute', {
+                          method: 'POST',
+                          body: JSON.stringify({ target_type: recFilter }),
+                        });
+                        await loadAll();
+                        showToast('推荐匹配度已重新计算');
+                      } finally {
+                        setBusy(false);
+                      }
+                    }}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-ivory hover:bg-oat border border-line text-[13px] font-medium text-ink transition-colors"
+                  >
+                    <RefreshCw className="w-3.5 h-3.5 stroke-[1.6]" />
+                    刷新推荐
+                  </button>
+                </div>
+              </header>
 
-                {/* 4-Factor Score Bars */}
-                <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 mt-4">
-                  {[
-                    { label: '标签匹配分', val: rec.tag_match_score, cls: 'bg-indigo-600' },
-                    { label: '学业门槛适配', val: rec.academic_fit_score, cls: 'bg-sky-500' },
-                    { label: '科研/竞赛能力', val: rec.research_comp_score, cls: 'bg-emerald-500' },
-                    { label: '行为反馈偏好', val: rec.feedback_pref_score, cls: 'bg-amber-500' },
-                  ].map((bar) => (
-                    <div key={bar.label} className="bg-slate-50 rounded-lg p-2.5 border border-slate-100">
-                      <div className="flex justify-between text-[11px] mb-1">
-                        <span className="text-slate-600">{bar.label}</span>
-                        <span className="font-bold text-slate-800">{bar.val}</span>
+              <div className="space-y-4">
+                {filteredRecs.map((rec) => (
+                  <article
+                    key={rec.rec_id}
+                    className={`bg-ivory border rounded-xl p-6 transition-colors duration-150 ${
+                      rec.is_dismissed
+                        ? 'border-line opacity-60 bg-linen/50'
+                        : 'border-line hover:border-line-strong'
+                    }`}
+                  >
+                    <div className="flex items-start justify-between gap-6">
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center gap-2.5 mb-1.5">
+                          <span className="text-[12px] font-mono tabular-nums text-clay font-semibold">
+                            #{rec.rank_no}
+                          </span>
+                          <h3 className="font-serif text-[19px] font-semibold text-ink tracking-[-0.015em]">
+                            {rec.target_name}
+                          </h3>
+                          {rec.is_dismissed === 1 && <StatusDot tone="neutral" label="已忽略" />}
+                          {rec.latest_action === 'APPLY' && <StatusDot tone="sage" label="已申请" />}
+                          {rec.latest_action === 'BOOKMARK' && <StatusDot tone="clay" label="已收藏" />}
+                        </div>
+                        <p className="text-[13px] text-ink-secondary">{humanizeSubtitle(rec.target_subtitle)}</p>
+                        <p className="text-[13px] text-ink mt-3 leading-relaxed">{rec.explanation_text}</p>
                       </div>
-                      <div className="h-1.5 bg-slate-200 rounded-full overflow-hidden">
-                        <div className={`h-full ${bar.cls}`} style={{ width: `${Math.min(100, bar.val)}%` }} />
+
+                      <div className="text-right shrink-0">
+                        <div className="font-serif text-[32px] font-semibold tabular-nums leading-none text-ink">
+                          {rec.total_score}
+                        </div>
+                        <div className="text-[11.5px] text-ink-muted mt-1">匹配分</div>
                       </div>
                     </div>
-                  ))}
-                </div>
 
-                {/* Matched vs Missing Tags */}
-                <div className="flex flex-wrap items-center gap-4 mt-4 text-xs">
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    <span className="text-slate-500 font-medium">命中认证标签:</span>
-                    {(rec.matched_tags_json || []).length > 0 ? (
-                      rec.matched_tags_json.map((t) => (
-                        <span key={t} className="px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 font-medium">
-                          ✓ {t}
+                    {/* 4-Factor Quiet Bars */}
+                    <div className="grid grid-cols-2 lg:grid-cols-4 gap-4 mt-5 pt-4 border-t border-line">
+                      {[
+                        { label: '标签契合', val: rec.tag_match_score, tone: 'bg-clay' },
+                        { label: '学业适配', val: rec.academic_fit_score, tone: 'bg-ink' },
+                        { label: '科研/竞赛', val: rec.research_comp_score, tone: 'bg-sage' },
+                        { label: '偏好修正', val: rec.feedback_pref_score, tone: 'bg-ochre' },
+                      ].map((bar) => (
+                        <div key={bar.label}>
+                          <div className="flex justify-between text-[12px] mb-1.5">
+                            <span className="text-ink-muted">{bar.label}</span>
+                            <span className="tabular-nums font-medium text-ink">{bar.val}</span>
+                          </div>
+                          <div className="h-1 bg-oat rounded-full overflow-hidden">
+                            <div
+                              className={`h-full rounded-full ${bar.tone}`}
+                              style={{ width: `${Math.min(100, bar.val)}%` }}
+                            />
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+
+                    {/* Tags */}
+                    <div className="flex flex-wrap items-center gap-2 mt-4">
+                      {(rec.matched_tags_json || []).map((t) => (
+                        <span
+                          key={t}
+                          className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-md bg-sage-soft text-sage border border-sage-border text-[12px]"
+                        >
+                          <Check className="w-3 h-3 stroke-[1.8]" />
+                          {t}
                         </span>
-                      ))
-                    ) : (
-                      <span className="text-slate-400">暂无</span>
-                    )}
-                  </div>
-                  {(rec.missing_tags_json || []).length > 0 && (
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      <span className="text-slate-500 font-medium">建议补齐标签:</span>
-                      {rec.missing_tags_json.map((t) => (
-                        <span key={t} className="px-2 py-0.5 rounded-full bg-amber-50 text-amber-800 border border-amber-200">
-                          + {t}
+                      ))}
+                      {(rec.missing_tags_json || []).map((t) => (
+                        <span
+                          key={t}
+                          className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-md bg-parchment text-ink-secondary border border-line text-[12px]"
+                        >
+                          <Plus className="w-3 h-3 stroke-[1.6]" />
+                          建议补齐：{t}
                         </span>
                       ))}
                     </div>
-                  )}
+
+                    {/* Quiet Action Row */}
+                    <div className="flex flex-wrap items-center gap-2 mt-5 pt-4 border-t border-line">
+                      <button
+                        disabled={busy}
+                        onClick={() => {
+                          setSelectedRec(rec);
+                          handleFeedback(rec, 'CLICK');
+                        }}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-parchment hover:bg-oat border border-line text-[12.5px] font-medium text-ink transition-colors"
+                      >
+                        <Eye className="w-3.5 h-3.5 stroke-[1.6]" />
+                        详情
+                      </button>
+                      <button
+                        disabled={busy}
+                        onClick={() => handleFeedback(rec, 'BOOKMARK')}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-parchment hover:bg-oat border border-line text-[12.5px] font-medium text-ink transition-colors"
+                      >
+                        <Bookmark className="w-3.5 h-3.5 stroke-[1.6]" />
+                        收藏
+                      </button>
+                      <button
+                        disabled={busy}
+                        onClick={() => handleFeedback(rec, 'APPLY')}
+                        className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-clay hover:bg-clay-hover text-ivory text-[12.5px] font-medium transition-colors"
+                      >
+                        <Send className="w-3.5 h-3.5 stroke-[1.6]" />
+                        提交申请
+                      </button>
+                      <button
+                        disabled={busy}
+                        onClick={() => handleFeedback(rec, 'RATE', 5)}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-ink-secondary hover:text-ink hover:bg-oat text-[12.5px] transition-colors"
+                      >
+                        <ThumbsUp className="w-3.5 h-3.5 stroke-[1.6]" />
+                        推荐准确
+                      </button>
+                      <button
+                        disabled={busy}
+                        onClick={() => handleFeedback(rec, 'DISMISS')}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-ink-muted hover:text-rust hover:bg-rust-soft text-[12.5px] transition-colors ml-auto"
+                      >
+                        <ThumbsDown className="w-3.5 h-3.5 stroke-[1.6]" />
+                        不感兴趣
+                      </button>
+                    </div>
+                  </article>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {/* TAB 3: Tags & Self-Declaration */}
+          {tab === 'tags' && (
+            <div className="space-y-8">
+              <header className="pb-6 border-b border-line">
+                <h1 className="font-serif text-[28px] font-semibold tracking-[-0.02em] text-ink">
+                  能力标签管理
+                </h1>
+                <p className="text-[13.5px] text-ink-secondary mt-1">
+                  涵盖课程、工程技能、学科竞赛与科研方向四个维度
+                </p>
+              </header>
+
+              <div className="grid grid-cols-1 lg:grid-cols-12 gap-8">
+                <div className="lg:col-span-7 bg-ivory border border-line rounded-xl divide-y divide-line">
+                  {(profileData?.tags || []).map((t: any) => {
+                    const st = TAG_STATUS[t.review_status] || { label: t.review_status, tone: 'neutral' as const };
+                    return (
+                      <div key={t.student_tag_id} className="p-5 flex items-start justify-between gap-4">
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-2.5 flex-wrap">
+                            <span className="text-[15px] font-medium text-ink">{t.tag_name}</span>
+                            <span className="text-[11.5px] px-2 py-0.5 rounded bg-linen text-ink-secondary border border-line">
+                              {t.category_name}
+                            </span>
+                            <span className="text-[12px] tabular-nums text-ink-muted">
+                              熟练度 {t.proficiency} / 5
+                            </span>
+                          </div>
+                          {t.evidence_text && (
+                            <p className="text-[13px] text-ink-secondary mt-1.5 leading-relaxed">
+                              {t.evidence_text}
+                            </p>
+                          )}
+                        </div>
+                        <div className="shrink-0 pt-0.5">
+                          <StatusDot tone={st.tone} label={st.label} />
+                        </div>
+                      </div>
+                    );
+                  })}
                 </div>
 
-                {/* Feedback Action Buttons */}
-                <div className="flex flex-wrap items-center gap-2 mt-4 pt-3 border-t border-slate-100">
-                  <button
-                    disabled={busy}
-                    onClick={() => handleFeedback(rec, 'CLICK')}
-                    className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-medium"
-                  >
-                    <Eye className="w-3.5 h-3.5" /> 记录点击详情
-                  </button>
-                  <button
-                    disabled={busy}
-                    onClick={() => handleFeedback(rec, 'BOOKMARK')}
-                    className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-blue-50 hover:bg-blue-100 text-blue-700 text-xs font-medium"
-                  >
-                    <Bookmark className="w-3.5 h-3.5" /> 收藏意向
-                  </button>
-                  <button
-                    disabled={busy}
-                    onClick={() => handleFeedback(rec, 'APPLY')}
-                    className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-medium"
-                  >
-                    <Send className="w-3.5 h-3.5" /> 提交科研申请
-                  </button>
-                  <button
-                    disabled={busy}
-                    onClick={() => handleFeedback(rec, 'RATE', 5)}
-                    className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-amber-50 hover:bg-amber-100 text-amber-700 text-xs font-medium"
-                  >
-                    <Star className="w-3.5 h-3.5" /> 推荐很准 (5★)
-                  </button>
-                  <button
-                    disabled={busy}
-                    onClick={() => handleFeedback(rec, 'DISMISS')}
-                    className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-red-50 hover:bg-red-100 text-red-700 text-xs font-medium ml-auto"
-                  >
-                    <ThumbsDown className="w-3.5 h-3.5" /> 不感兴趣 (降权屏蔽)
-                  </button>
+                <div className="lg:col-span-5">
+                  <div className="bg-ivory border border-line rounded-xl p-6 sticky top-8">
+                    <h2 className="font-serif text-[18px] font-semibold text-ink mb-4">申报新标签</h2>
+                    <form onSubmit={handleDeclareTag} className="space-y-4 text-[13px]">
+                      <div>
+                        <label className="block text-ink-secondary font-medium mb-1.5">选择标签</label>
+                        <select
+                          value={selectedTagId}
+                          onChange={(e) => setSelectedTagId(Number(e.target.value))}
+                          className="w-full px-3 py-2 bg-parchment border border-line rounded-lg text-ink"
+                        >
+                          {catalog.map((c) => (
+                            <option key={c.tag_id} value={c.tag_id}>
+                              {c.category_name} · {c.tag_name}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+
+                      <div>
+                        <div className="flex justify-between mb-1.5">
+                          <label className="text-ink-secondary font-medium">自评熟练度</label>
+                          <span className="tabular-nums font-medium text-clay">{proficiency} / 5</span>
+                        </div>
+                        <input
+                          type="range"
+                          min={1}
+                          max={5}
+                          value={proficiency}
+                          onChange={(e) => setProficiency(Number(e.target.value))}
+                          className="w-full editorial-range"
+                        />
+                      </div>
+
+                      <div>
+                        <label className="block text-ink-secondary font-medium mb-1.5">佐证说明</label>
+                        <textarea
+                          rows={3}
+                          required
+                          value={evidenceText}
+                          onChange={(e) => setEvidenceText(e.target.value)}
+                          placeholder="简述相关课程项目、代码实现或论文经历"
+                          className="w-full px-3 py-2 bg-parchment border border-line rounded-lg text-ink placeholder:text-ink-muted"
+                        />
+                      </div>
+
+                      <div>
+                        <label className="block text-ink-secondary font-medium mb-1.5">作品或仓库链接（选填）</label>
+                        <input
+                          value={evidenceUrl}
+                          onChange={(e) => setEvidenceUrl(e.target.value)}
+                          placeholder="https://github.com/..."
+                          className="w-full px-3 py-2 bg-parchment border border-line rounded-lg text-ink placeholder:text-ink-muted"
+                        />
+                      </div>
+
+                      <button
+                        type="submit"
+                        disabled={busy}
+                        className="w-full py-2.5 bg-ink hover:bg-ink/90 text-parchment font-medium rounded-lg transition-colors disabled:opacity-50"
+                      >
+                        提交审核
+                      </button>
+                    </form>
+                  </div>
                 </div>
+              </div>
+            </div>
+          )}
+
+          {/* TAB 4: Privacy & Access Audit */}
+          {tab === 'privacy' && (
+            <div className="space-y-8">
+              <header className="flex flex-wrap items-end justify-between gap-4 pb-6 border-b border-line">
+                <div>
+                  <h1 className="font-serif text-[28px] font-semibold tracking-[-0.02em] text-ink">
+                    隐私授权与访问记录
+                  </h1>
+                  <p className="text-[13.5px] text-ink-secondary mt-1">
+                    自主控制各数据模块对不同范围导师的可见性，指定导师授权优先于通用规则
+                  </p>
+                </div>
+                <button
+                  onClick={() => setPolicyDrawerOpen(true)}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-clay hover:bg-clay-hover text-ivory text-[13px] font-medium transition-colors"
+                >
+                  <Plus className="w-3.5 h-3.5 stroke-[1.8]" />
+                  新增授权规则
+                </button>
+              </header>
+
+              {/* Toggle Switch Matrix */}
+              <section className="bg-ivory border border-line rounded-xl overflow-hidden">
+                <div className="overflow-x-auto">
+                  <table className="w-full text-[13px] text-left">
+                    <thead className="bg-linen text-ink-secondary border-b border-line">
+                      <tr>
+                        <th className="py-3 px-6 font-medium">授权对象</th>
+                        <th className="py-3 px-4 font-medium">成绩与 GPA</th>
+                        <th className="py-3 px-4 font-medium">技能标签</th>
+                        <th className="py-3 px-4 font-medium">竞赛经历</th>
+                        <th className="py-3 px-4 font-medium">科研经历</th>
+                        <th className="py-3 px-4 font-medium">联系方式</th>
+                        <th className="py-3 px-6 font-medium text-right">有效期至</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-line">
+                      {policies.map((pol) => (
+                        <tr key={pol.policy_id} className="hover:bg-parchment/60 transition-colors">
+                          <td className="py-3.5 px-6 font-medium text-ink">
+                            {AUDIENCE_LABEL[pol.audience_type]}
+                            {pol.specific_mentor_name && (
+                              <span className="text-ink-secondary font-normal ml-1.5">
+                                ({pol.specific_mentor_name})
+                              </span>
+                            )}
+                          </td>
+                          {(
+                            [
+                              ['allow_gpa_grades', '成绩与 GPA'],
+                              ['allow_skill_tags', '技能标签'],
+                              ['allow_competition', '竞赛经历'],
+                              ['allow_research', '科研经历'],
+                              ['allow_contact', '联系方式'],
+                            ] as Array<[keyof PrivacyPolicy, string]>
+                          ).map(([field, label]) => (
+                            <td key={field} className="py-3.5 px-4">
+                              <ToggleSwitch
+                                checked={Boolean(pol[field])}
+                                disabled={busy}
+                                label={`${AUDIENCE_LABEL[pol.audience_type]} ${label}`}
+                                onChange={() => togglePolicyFlag(pol, field)}
+                              />
+                            </td>
+                          ))}
+                          <td className="py-3.5 px-6 text-right tabular-nums text-ink-muted">
+                            {pol.valid_until.slice(0, 10)}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </section>
+
+              {/* Access History */}
+              <section className="bg-ivory border border-line rounded-xl overflow-hidden">
+                <div className="px-6 py-4 border-b border-line">
+                  <h2 className="font-serif text-[17px] font-semibold text-ink">近期画像访问记录</h2>
+                </div>
+                <div className="overflow-x-auto">
+                  <table className="w-full text-[13px] text-left">
+                    <thead className="bg-linen text-ink-secondary border-b border-line">
+                      <tr>
+                        <th className="py-2.5 px-6 font-medium">访问人</th>
+                        <th className="py-2.5 px-4 font-medium">状态</th>
+                        <th className="py-2.5 px-4 font-medium">已展示内容</th>
+                        <th className="py-2.5 px-4 font-medium">已隐藏内容</th>
+                        <th className="py-2.5 px-6 font-medium text-right">时间</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-line">
+                      {accessLogs.map((log) => (
+                        <tr key={log.access_log_id}>
+                          <td className="py-3 px-6 font-medium text-ink whitespace-nowrap">{log.viewer_name}</td>
+                          <td className="py-3 px-4 whitespace-nowrap">
+                            <StatusDot
+                              tone={log.access_result === 'FULL_GRANTED' ? 'sage' : 'ochre'}
+                              label={log.access_result === 'FULL_GRANTED' ? '完整查看' : '部分隐藏'}
+                            />
+                          </td>
+                          <td className="py-3 px-4 text-ink-secondary">{formatModules(log.accessed_modules)}</td>
+                          <td className="py-3 px-4 text-ink-muted">{formatModules(log.denied_modules)}</td>
+                          <td className="py-3 px-6 text-right tabular-nums text-ink-muted">
+                            {log.accessed_at.slice(0, 16)}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </section>
+            </div>
+          )}
+        </>
+      )}
+
+      {/* Snapshot Slide Drawer */}
+      <SlideDrawer
+        open={snapshotDrawerOpen}
+        title="保存当前画像快照"
+        subtitle="将此刻的四维能力分、GPA 与已认证标签存档，用于跨学期成长对比"
+        onClose={() => setSnapshotDrawerOpen(false)}
+      >
+        <form onSubmit={handleCreateSnapshot} className="space-y-5 text-[13.5px]">
+          <div>
+            <label className="block text-ink-secondary font-medium mb-1.5">快照名称</label>
+            <input
+              required
+              value={snapshotLabel}
+              onChange={(e) => setSnapshotLabel(e.target.value)}
+              className="w-full px-3.5 py-2.5 bg-ivory border border-line rounded-lg text-ink"
+              placeholder="例如：2025秋期末归档快照"
+            />
+          </div>
+          <button
+            type="submit"
+            disabled={busy}
+            className="w-full py-2.5 bg-clay hover:bg-clay-hover text-ivory font-medium rounded-lg transition-colors"
+          >
+            确认保存
+          </button>
+        </form>
+      </SlideDrawer>
+
+      {/* Recommendation Detail Drawer */}
+      <SlideDrawer
+        open={Boolean(selectedRec)}
+        title={selectedRec?.target_name || ''}
+        subtitle={selectedRec ? humanizeSubtitle(selectedRec.target_subtitle) : undefined}
+        onClose={() => setSelectedRec(null)}
+      >
+        {selectedRec && (
+          <div className="space-y-6 text-[13.5px]">
+            <div className="bg-ivory border border-line rounded-xl p-5 flex items-center justify-between">
+              <div>
+                <div className="text-[12px] text-ink-muted">综合推荐匹配分</div>
+                <div className="font-serif text-[36px] font-semibold tabular-nums text-clay leading-tight mt-0.5">
+                  {selectedRec.total_score}
+                </div>
+              </div>
+              <div className="text-right text-[12.5px] text-ink-secondary">
+                <div>当前排序 #{selectedRec.rank_no}</div>
+                <div className="mt-1">建议最低 GPA：{selectedRec.target_min_gpa}</div>
+              </div>
+            </div>
+
+            <div>
+              <div className="text-[12.5px] font-medium text-ink-secondary mb-2">推荐理由</div>
+              <p className="text-ink leading-relaxed bg-ivory border border-line rounded-xl p-4">
+                {selectedRec.explanation_text}
+              </p>
+            </div>
+
+            <div className="space-y-3">
+              <div className="text-[12.5px] font-medium text-ink-secondary">维度打分明细</div>
+              {[
+                { label: '标签契合度', val: selectedRec.tag_match_score },
+                { label: '学业门槛适配', val: selectedRec.academic_fit_score },
+                { label: '科研/竞赛匹配', val: selectedRec.research_comp_score },
+                { label: '历史交互偏好', val: selectedRec.feedback_pref_score },
+              ].map((item) => (
+                <div key={item.label} className="bg-ivory border border-line rounded-lg px-4 py-3 flex justify-between">
+                  <span className="text-ink-secondary">{item.label}</span>
+                  <span className="font-semibold tabular-nums text-ink">{item.val} 分</span>
+                </div>
+              ))}
+            </div>
+
+            <div className="flex gap-2.5 pt-2">
+              <button
+                disabled={busy}
+                onClick={() => handleFeedback(selectedRec, 'BOOKMARK')}
+                className="flex-1 py-2.5 rounded-lg bg-ivory hover:bg-oat border border-line font-medium text-ink"
+              >
+                收藏意向
+              </button>
+              <button
+                disabled={busy}
+                onClick={() => handleFeedback(selectedRec, 'APPLY')}
+                className="flex-1 py-2.5 rounded-lg bg-clay hover:bg-clay-hover text-ivory font-medium"
+              >
+                提交意向申请
+              </button>
+            </div>
+          </div>
+        )}
+      </SlideDrawer>
+
+      {/* New Privacy Policy Drawer */}
+      <SlideDrawer
+        open={policyDrawerOpen}
+        title="新增隐私授权规则"
+        subtitle="针对特定导师或群体单独设定画像数据的访问范围"
+        onClose={() => setPolicyDrawerOpen(false)}
+      >
+        <form onSubmit={handleCreatePolicy} className="space-y-5 text-[13.5px]">
+          <div>
+            <label className="block text-ink-secondary font-medium mb-1.5">授权范围</label>
+            <select
+              value={newPolicyAudience}
+              onChange={(e) => setNewPolicyAudience(e.target.value as any)}
+              className="w-full px-3.5 py-2.5 bg-ivory border border-line rounded-lg text-ink"
+            >
+              <option value="SPECIFIC_MENTOR">指定导师</option>
+              <option value="MATCHED_MENTORS">已匹配导师</option>
+              <option value="ALL_MENTORS">全部导师</option>
+              <option value="PEERS">同班同学</option>
+            </select>
+          </div>
+
+          {newPolicyAudience === 'SPECIFIC_MENTOR' && (
+            <div>
+              <label className="block text-ink-secondary font-medium mb-1.5">选择导师</label>
+              <select
+                value={newPolicyMentorId}
+                onChange={(e) => setNewPolicyMentorId(Number(e.target.value))}
+                className="w-full px-3.5 py-2.5 bg-ivory border border-line rounded-lg text-ink"
+              >
+                {mentors.map((m) => (
+                  <option key={m.mentor_id} value={m.mentor_id}>
+                    {m.full_name} · {m.lab_name}
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
+
+          <div className="bg-ivory border border-line rounded-xl divide-y divide-line">
+            {(
+              [
+                ['allow_gpa_grades', '成绩与 GPA'],
+                ['allow_skill_tags', '技能与认证标签'],
+                ['allow_competition', '学科竞赛经历'],
+                ['allow_research', '科研项目经历'],
+                ['allow_contact', '手机与邮箱联系方式'],
+              ] as const
+            ).map(([k, label]) => (
+              <div key={k} className="px-4 py-3 flex items-center justify-between">
+                <span className="text-ink">{label}</span>
+                <ToggleSwitch
+                  checked={newPolicyFlags[k]}
+                  label={label}
+                  onChange={() => setNewPolicyFlags((prev) => ({ ...prev, [k]: !prev[k] }))}
+                />
               </div>
             ))}
           </div>
-        </div>
-      )}
 
-      {/* TAB 3: Tags & Self-Declaration */}
-      {tab === 'tags' && (
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-          <div className="lg:col-span-7 bg-white rounded-xl border border-slate-200 p-5">
-            <h3 className="text-sm font-bold text-slate-800 mb-3">我的四维标签清单（课程 / 技能 / 竞赛 / 科研）</h3>
-            <div className="space-y-2.5">
-              {(profileData?.tags || []).map((t: any) => {
-                const st = STATUS_BADGE[t.review_status] || { text: t.review_status, cls: 'bg-slate-100' };
-                return (
-                  <div key={t.student_tag_id} className="p-3 rounded-lg border border-slate-200 flex items-start justify-between gap-3">
-                    <div>
-                      <div className="flex items-center gap-2">
-                        <span className={`text-[11px] px-2 py-0.5 rounded border font-medium ${CAT_BADGE[t.category_code] || ''}`}>
-                          {t.category_name}
-                        </span>
-                        <span className="text-sm font-semibold text-slate-900">{t.tag_name}</span>
-                        <span className="text-xs font-mono text-indigo-700">Lv.{t.proficiency}/5</span>
-                      </div>
-                      <p className="text-xs text-slate-500 mt-1">佐证: {t.evidence_text || '系统自动映射'}</p>
-                    </div>
-                    <span className={`text-[11px] px-2.5 py-0.5 rounded-full font-semibold shrink-0 ${st.cls}`}>
-                      {st.text}
-                    </span>
-                  </div>
-                );
-              })}
-            </div>
-          </div>
-
-          <div className="lg:col-span-5 bg-white rounded-xl border border-slate-200 p-5 h-fit">
-            <h3 className="text-sm font-bold text-slate-800 mb-1">申报新标签（进入标签审核闭环）</h3>
-            <p className="text-xs text-slate-500 mb-4">提交后状态为 PENDING，学业中心或导师审核通过后由触发器同步宽表并提升推荐匹配分。</p>
-            <form onSubmit={handleDeclareTag} className="space-y-3.5 text-xs">
-              <div>
-                <label className="block font-medium text-slate-700 mb-1">选择四维标签</label>
-                <select
-                  value={selectedTagId}
-                  onChange={(e) => setSelectedTagId(Number(e.target.value))}
-                  className="w-full px-3 py-2 border border-slate-300 rounded-lg"
-                >
-                  {catalog.map((c) => (
-                    <option key={c.tag_id} value={c.tag_id}>
-                      [{c.category_name}] {c.tag_name} (权重 {c.base_weight})
-                    </option>
-                  ))}
-                </select>
-              </div>
-              <div>
-                <label className="block font-medium text-slate-700 mb-1">自评熟练度 ({proficiency} / 5)</label>
-                <input
-                  type="range"
-                  min={1}
-                  max={5}
-                  value={proficiency}
-                  onChange={(e) => setProficiency(Number(e.target.value))}
-                  className="w-full"
-                />
-              </div>
-              <div>
-                <label className="block font-medium text-slate-700 mb-1">佐证材料说明（必填）</label>
-                <textarea
-                  rows={3}
-                  required
-                  value={evidenceText}
-                  onChange={(e) => setEvidenceText(e.target.value)}
-                  placeholder="例如：完成开源多智能体 RAG 项目，实现工具调用评测框架..."
-                  className="w-full px-3 py-2 border border-slate-300 rounded-lg"
-                />
-              </div>
-              <div>
-                <label className="block font-medium text-slate-700 mb-1">GitHub / 论文链接（选填）</label>
-                <input
-                  value={evidenceUrl}
-                  onChange={(e) => setEvidenceUrl(e.target.value)}
-                  placeholder="https://github.com/..."
-                  className="w-full px-3 py-2 border border-slate-300 rounded-lg"
-                />
-              </div>
-              <button
-                type="submit"
-                disabled={busy}
-                className="w-full py-2.5 bg-ieee-700 hover:bg-ieee-800 text-white font-semibold rounded-lg"
-              >
-                提交标签审核申请
-              </button>
-            </form>
-          </div>
-        </div>
-      )}
-
-      {/* TAB 4: Privacy Policies & Access Audit */}
-      {tab === 'privacy' && (
-        <div className="space-y-6">
-          <div className="bg-white rounded-xl border border-slate-200 p-5">
-            <h3 className="text-sm font-bold text-slate-800 mb-1">细粒度隐私授权矩阵（点击开关即时生效）</h3>
-            <p className="text-xs text-slate-500 mb-4">
-              权限优先级：<span className="font-mono font-semibold">SPECIFIC_MENTOR &gt; MATCHED_MENTORS &gt; ALL_MENTORS</span>，由 MySQL 存储函数 `fn_check_privacy_access` 在数据库层执行。
-            </p>
-            <div className="overflow-x-auto">
-              <table className="w-full text-xs text-left">
-                <thead className="bg-slate-50 border-y border-slate-200 text-slate-600">
-                  <tr>
-                    <th className="py-2.5 px-3">授权范围</th>
-                    <th className="py-2.5 px-3">成绩与GPA</th>
-                    <th className="py-2.5 px-3">技能与标签</th>
-                    <th className="py-2.5 px-3">竞赛经历</th>
-                    <th className="py-2.5 px-3">科研经历</th>
-                    <th className="py-2.5 px-3">联系方式</th>
-                    <th className="py-2.5 px-3">有效期至</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100">
-                  {policies.map((pol) => (
-                    <tr key={pol.policy_id}>
-                      <td className="py-3 px-3 font-semibold text-slate-800">
-                        {AUDIENCE_LABEL[pol.audience_type]}
-                        {pol.specific_mentor_name ? ` (${pol.specific_mentor_name})` : ''}
-                      </td>
-                      {(
-                        [
-                          'allow_gpa_grades',
-                          'allow_skill_tags',
-                          'allow_competition',
-                          'allow_research',
-                          'allow_contact',
-                        ] as Array<keyof PrivacyPolicy>
-                      ).map((field) => {
-                        const on = Boolean(pol[field]);
-                        return (
-                          <td key={field} className="py-3 px-3">
-                            <button
-                              disabled={busy}
-                              onClick={() => togglePolicyFlag(pol, field)}
-                              className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full font-semibold transition ${
-                                on
-                                  ? 'bg-emerald-100 text-emerald-800 hover:bg-emerald-200'
-                                  : 'bg-slate-100 text-slate-500 hover:bg-slate-200'
-                              }`}
-                            >
-                              {on ? <CheckCircle2 className="w-3.5 h-3.5" /> : <EyeOff className="w-3.5 h-3.5" />}
-                              {on ? '允许' : '脱敏'}
-                            </button>
-                          </td>
-                        );
-                      })}
-                      <td className="py-3 px-3 font-mono text-slate-500">{pol.valid_until.slice(0, 10)}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-
-            {/* Add new scoped policy */}
-            <form onSubmit={handleCreatePolicy} className="mt-5 pt-4 border-t border-slate-100 flex flex-wrap items-end gap-3 text-xs">
-              <div>
-                <label className="block text-slate-600 mb-1">新增授权对象范围</label>
-                <select
-                  value={newPolicyAudience}
-                  onChange={(e) => setNewPolicyAudience(e.target.value as any)}
-                  className="px-2.5 py-1.5 border border-slate-300 rounded-lg"
-                >
-                  <option value="SPECIFIC_MENTOR">指定导师</option>
-                  <option value="MATCHED_MENTORS">已匹配导师</option>
-                  <option value="ALL_MENTORS">全部导师</option>
-                  <option value="PEERS">同班同学</option>
-                </select>
-              </div>
-              {newPolicyAudience === 'SPECIFIC_MENTOR' && (
-                <div>
-                  <label className="block text-slate-600 mb-1">选择导师</label>
-                  <select
-                    value={newPolicyMentorId}
-                    onChange={(e) => setNewPolicyMentorId(Number(e.target.value))}
-                    className="px-2.5 py-1.5 border border-slate-300 rounded-lg"
-                  >
-                    {mentors.map((m) => (
-                      <option key={m.mentor_id} value={m.mentor_id}>
-                        {m.full_name} ({m.lab_name})
-                      </option>
-                    ))}
-                  </select>
-                </div>
-              )}
-              <div className="flex items-center gap-3 pb-1.5">
-                {[
-                  ['allow_gpa_grades', 'GPA'],
-                  ['allow_skill_tags', '标签'],
-                  ['allow_competition', '竞赛'],
-                  ['allow_research', '科研'],
-                  ['allow_contact', '联系'],
-                ].map(([k, label]) => (
-                  <label key={k} className="inline-flex items-center gap-1 cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={(newPolicyFlags as any)[k]}
-                      onChange={(e) => setNewPolicyFlags((prev) => ({ ...prev, [k]: e.target.checked }))}
-                    />
-                    {label}
-                  </label>
-                ))}
-              </div>
-              <button
-                type="submit"
-                disabled={busy}
-                className="px-4 py-1.5 bg-ieee-700 hover:bg-ieee-800 text-white font-semibold rounded-lg"
-              >
-                添加授权策略
-              </button>
-            </form>
-          </div>
-
-          {/* Access Audit Logs */}
-          <div className="bg-white rounded-xl border border-slate-200 p-5">
-            <h3 className="text-sm font-bold text-slate-800 mb-3">画像访问审计日志 (`profile_access_log`)</h3>
-            <div className="overflow-x-auto">
-              <table className="w-full text-xs text-left">
-                <thead className="bg-slate-50 border-y border-slate-200 text-slate-600">
-                  <tr>
-                    <th className="py-2 px-3">访问者</th>
-                    <th className="py-2 px-3">角色</th>
-                    <th className="py-2 px-3">鉴权结果</th>
-                    <th className="py-2 px-3">放行模块</th>
-                    <th className="py-2 px-3">脱敏拦截模块</th>
-                    <th className="py-2 px-3">访问时间</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100">
-                  {accessLogs.map((log) => (
-                    <tr key={log.access_log_id}>
-                      <td className="py-2.5 px-3 font-semibold">{log.viewer_name}</td>
-                      <td className="py-2.5 px-3 font-mono">{log.viewer_role}</td>
-                      <td className="py-2.5 px-3">
-                        <span
-                          className={`px-2 py-0.5 rounded-full font-semibold ${
-                            log.access_result === 'FULL_GRANTED'
-                              ? 'bg-emerald-100 text-emerald-800'
-                              : 'bg-amber-100 text-amber-800'
-                          }`}
-                        >
-                          {log.access_result}
-                        </span>
-                      </td>
-                      <td className="py-2.5 px-3 font-mono text-emerald-700">{log.accessed_modules}</td>
-                      <td className="py-2.5 px-3 font-mono text-red-600">{log.denied_modules || '无'}</td>
-                      <td className="py-2.5 px-3 text-slate-400">{log.accessed_at}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          </div>
-        </div>
-      )}
-    </div>
+          <button
+            type="submit"
+            disabled={busy}
+            className="w-full py-2.5 bg-ink hover:bg-ink/90 text-parchment font-medium rounded-lg transition-colors"
+          >
+            保存授权规则
+          </button>
+        </form>
+      </SlideDrawer>
+    </AppShell>
   );
 }
