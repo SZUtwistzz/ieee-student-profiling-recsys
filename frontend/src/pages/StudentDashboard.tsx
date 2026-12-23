@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Bookmark,
   Camera,
@@ -11,7 +11,6 @@ import {
   Shield,
   Tag,
   ThumbsDown,
-  ThumbsUp,
   User,
 } from 'lucide-react';
 import { apiRequest } from '../api';
@@ -24,6 +23,14 @@ import {
   ToggleSwitch,
   type NavItem,
 } from '../components/ui';
+import {
+  canSend,
+  recState,
+  useRecFeedback,
+  useSeenCards,
+  type Decision,
+  type RecState,
+} from '../lib/recFeedback';
 import type {
   AuthUser,
   PrivacyPolicy,
@@ -52,6 +59,21 @@ const TAG_STATUS: Record<string, { label: string; tone: 'sage' | 'ochre' | 'rust
   PENDING: { label: '审核中', tone: 'ochre' },
   REVISION_REQUIRED: { label: '需补充', tone: 'ochre' },
   REJECTED: { label: '未通过', tone: 'rust' },
+};
+
+const REC_STATUS: Record<RecState, { label: string; tone: 'sage' | 'clay' | 'neutral' } | null> = {
+  NEW: null,
+  RATED: { label: '已评分', tone: 'neutral' },
+  BOOKMARKED: { label: '已收藏', tone: 'clay' },
+  APPLIED: { label: '已申请', tone: 'sage' },
+  DISMISSED: { label: '已忽略', tone: 'neutral' },
+};
+
+const DECISION_TOAST: Record<Decision, string> = {
+  BOOKMARK: '已收藏到意向清单',
+  APPLY: '已提交科研意向申请',
+  RATE: '评分已记录，推荐结果会随之调整',
+  DISMISS: '已降低此类推荐优先级',
 };
 
 const MODULE_LABELS: Record<string, string> = {
@@ -95,6 +117,11 @@ function formatModules(csv: string): string {
     .join('、');
 }
 
+function RecStatus({ rec }: { rec: RecommendationItem }) {
+  const status = REC_STATUS[recState(rec)];
+  return status && <StatusDot tone={status.tone} label={status.label} />;
+}
+
 export function StudentDashboard({ user, onLogout }: Props) {
   const [tab, setTab] = useState<TabKey>('profile');
   const [loading, setLoading] = useState(true);
@@ -103,7 +130,7 @@ export function StudentDashboard({ user, onLogout }: Props) {
   const [terms, setTerms] = useState<any[]>([]);
   const [recs, setRecs] = useState<RecommendationItem[]>([]);
   const [recFilter, setRecFilter] = useState<'PROJECT' | 'MENTOR' | 'COMPETITION'>('PROJECT');
-  const [selectedRec, setSelectedRec] = useState<RecommendationItem | null>(null);
+  const [selectedRecId, setSelectedRecId] = useState<number | null>(null);
   const [catalog, setCatalog] = useState<TagCatalogItem[]>([]);
   const [policies, setPolicies] = useState<PrivacyPolicy[]>([]);
   const [accessLogs, setAccessLogs] = useState<any[]>([]);
@@ -327,39 +354,28 @@ export function StudentDashboard({ user, onLogout }: Props) {
     }
   }
 
-  async function handleFeedback(
-    rec: RecommendationItem,
-    action_type: 'CLICK' | 'BOOKMARK' | 'APPLY' | 'DISMISS' | 'RATE',
-    rating_value?: number
-  ) {
+  const replaceRec = useCallback((updated: RecommendationItem) => {
+    setRecs((prev) => prev.map((r) => (r.rec_id === updated.rec_id ? updated : r)));
+  }, []);
+  const feedback = useRecFeedback(recs, replaceRec);
+
+  function openRec(rec: RecommendationItem) {
+    setSelectedRecId(rec.rec_id);
+    feedback.openView(rec.rec_id);
+  }
+
+  const closeRec = useCallback(() => {
+    setSelectedRecId(null);
+    feedback.closeView();
+  }, [feedback.closeView]);
+
+  async function handleDecision(rec: RecommendationItem, action: Decision, rating?: number) {
     setBusy(true);
     try {
-      const res = await apiRequest('/api/recommendations/feedback', {
-        method: 'POST',
-        body: JSON.stringify({
-          rec_id: rec.rec_id,
-          target_type: rec.target_type,
-          target_id: rec.target_id,
-          action_type,
-          rating_value: rating_value ?? null,
-          dwell_seconds: action_type === 'CLICK' ? 60 : 120,
-        }),
-      });
+      await feedback.decide(rec.rec_id, action, rating);
       const recRes = await apiRequest('/api/recommendations/my');
       setRecs(recRes.recommendations || []);
-      if (selectedRec && selectedRec.rec_id === rec.rec_id && res.updated_recommendation) {
-        setSelectedRec(res.updated_recommendation);
-      }
-      const msgMap: Record<string, string> = {
-        CLICK: '已打开详情',
-        BOOKMARK: '已收藏到意向清单',
-        APPLY: '已提交科研意向申请',
-        RATE: '感谢反馈，推荐结果将持续优化',
-        DISMISS: '已降低此类推荐优先级',
-      };
-      if (action_type !== 'CLICK') {
-        showToast(msgMap[action_type]);
-      }
+      showToast(DECISION_TOAST[action]);
     } catch (e: any) {
       showToast(`操作失败：${e.message}`);
     } finally {
@@ -452,6 +468,11 @@ export function StudentDashboard({ user, onLogout }: Props) {
   ];
 
   const filteredRecs = recs.filter((r) => r.target_type === recFilter);
+  const selectedRec = recs.find((r) => r.rec_id === selectedRecId) || null;
+
+  const recListRef = useRef<HTMLDivElement>(null);
+  const recListKey = tab === 'recommendations' ? filteredRecs.map((r) => r.rec_id).join() : '';
+  useSeenCards(recListRef, recListKey, feedback.recordSeen);
 
   return (
     <AppShell
@@ -695,10 +716,11 @@ export function StudentDashboard({ user, onLogout }: Props) {
                 </div>
               </header>
 
-              <div className="space-y-4">
+              <div ref={recListRef} className="space-y-4">
                 {filteredRecs.map((rec) => (
                   <article
                     key={rec.rec_id}
+                    data-rec-id={rec.rec_id}
                     className={`bg-ivory border rounded-xl p-6 transition-colors duration-150 ${
                       rec.is_dismissed
                         ? 'border-line opacity-60 bg-linen/50'
@@ -714,9 +736,7 @@ export function StudentDashboard({ user, onLogout }: Props) {
                           <h3 className="font-serif text-[19px] font-semibold text-ink tracking-[-0.015em]">
                             {rec.target_name}
                           </h3>
-                          {rec.is_dismissed === 1 && <StatusDot tone="neutral" label="已忽略" />}
-                          {rec.latest_action === 'APPLY' && <StatusDot tone="sage" label="已申请" />}
-                          {rec.latest_action === 'BOOKMARK' && <StatusDot tone="clay" label="已收藏" />}
+                          <RecStatus rec={rec} />
                         </div>
                         <p className="text-[13px] text-ink-secondary">{humanizeSubtitle(rec.target_subtitle)}</p>
                         <p className="text-[13px] text-ink mt-3 leading-relaxed">{rec.explanation_text}</p>
@@ -778,48 +798,42 @@ export function StudentDashboard({ user, onLogout }: Props) {
                     {/* Quiet Action Row */}
                     <div className="flex flex-wrap items-center gap-2 mt-5 pt-4 border-t border-line">
                       <button
-                        disabled={busy}
-                        onClick={() => {
-                          setSelectedRec(rec);
-                          handleFeedback(rec, 'CLICK');
-                        }}
+                        onClick={() => openRec(rec)}
                         className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-parchment hover:bg-oat border border-line text-[12.5px] font-medium text-ink transition-colors"
                       >
                         <Eye className="w-3.5 h-3.5 stroke-[1.6]" />
                         详情
                       </button>
-                      <button
-                        disabled={busy}
-                        onClick={() => handleFeedback(rec, 'BOOKMARK')}
-                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-parchment hover:bg-oat border border-line text-[12.5px] font-medium text-ink transition-colors"
-                      >
-                        <Bookmark className="w-3.5 h-3.5 stroke-[1.6]" />
-                        收藏
-                      </button>
-                      <button
-                        disabled={busy}
-                        onClick={() => handleFeedback(rec, 'APPLY')}
-                        className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-clay hover:bg-clay-hover text-ivory text-[12.5px] font-medium transition-colors"
-                      >
-                        <Send className="w-3.5 h-3.5 stroke-[1.6]" />
-                        提交申请
-                      </button>
-                      <button
-                        disabled={busy}
-                        onClick={() => handleFeedback(rec, 'RATE', 5)}
-                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-ink-secondary hover:text-ink hover:bg-oat text-[12.5px] transition-colors"
-                      >
-                        <ThumbsUp className="w-3.5 h-3.5 stroke-[1.6]" />
-                        推荐准确
-                      </button>
-                      <button
-                        disabled={busy}
-                        onClick={() => handleFeedback(rec, 'DISMISS')}
-                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-ink-muted hover:text-rust hover:bg-rust-soft text-[12.5px] transition-colors ml-auto"
-                      >
-                        <ThumbsDown className="w-3.5 h-3.5 stroke-[1.6]" />
-                        不感兴趣
-                      </button>
+                      {canSend(rec, 'BOOKMARK') && (
+                        <button
+                          disabled={busy}
+                          onClick={() => handleDecision(rec, 'BOOKMARK')}
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-parchment hover:bg-oat border border-line text-[12.5px] font-medium text-ink transition-colors"
+                        >
+                          <Bookmark className="w-3.5 h-3.5 stroke-[1.6]" />
+                          收藏
+                        </button>
+                      )}
+                      {canSend(rec, 'APPLY') && (
+                        <button
+                          disabled={busy}
+                          onClick={() => handleDecision(rec, 'APPLY')}
+                          className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-clay hover:bg-clay-hover text-ivory text-[12.5px] font-medium transition-colors"
+                        >
+                          <Send className="w-3.5 h-3.5 stroke-[1.6]" />
+                          提交申请
+                        </button>
+                      )}
+                      {canSend(rec, 'DISMISS') && (
+                        <button
+                          disabled={busy}
+                          onClick={() => handleDecision(rec, 'DISMISS')}
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-ink-muted hover:text-rust hover:bg-rust-soft text-[12.5px] transition-colors ml-auto"
+                        >
+                          <ThumbsDown className="w-3.5 h-3.5 stroke-[1.6]" />
+                          不感兴趣
+                        </button>
+                      )}
                     </div>
                   </article>
                 ))}
@@ -1089,7 +1103,7 @@ export function StudentDashboard({ user, onLogout }: Props) {
         open={Boolean(selectedRec)}
         title={selectedRec?.target_name || ''}
         subtitle={selectedRec ? humanizeSubtitle(selectedRec.target_subtitle) : undefined}
-        onClose={() => setSelectedRec(null)}
+        onClose={closeRec}
       >
         {selectedRec && (
           <div className="space-y-6 text-[13.5px]">
@@ -1128,21 +1142,47 @@ export function StudentDashboard({ user, onLogout }: Props) {
               ))}
             </div>
 
-            <div className="flex gap-2.5 pt-2">
-              <button
-                disabled={busy}
-                onClick={() => handleFeedback(selectedRec, 'BOOKMARK')}
-                className="flex-1 py-2.5 rounded-lg bg-ivory hover:bg-oat border border-line font-medium text-ink"
-              >
-                收藏意向
-              </button>
-              <button
-                disabled={busy}
-                onClick={() => handleFeedback(selectedRec, 'APPLY')}
-                className="flex-1 py-2.5 rounded-lg bg-clay hover:bg-clay-hover text-ivory font-medium"
-              >
-                提交意向申请
-              </button>
+            {canSend(selectedRec, 'RATE') && (
+              <div>
+                <div className="text-[12.5px] font-medium text-ink-secondary mb-2">这条推荐准不准？</div>
+                <div role="group" aria-label="为这条推荐评分" className="flex items-center gap-2">
+                  <span className="text-[12px] text-ink-secondary">不准</span>
+                  {[1, 2, 3, 4, 5].map((score) => (
+                    <button
+                      key={score}
+                      disabled={busy}
+                      aria-label={`${score} 分`}
+                      onClick={() => handleDecision(selectedRec, 'RATE', score)}
+                      className="w-10 h-10 rounded-lg bg-ivory hover:bg-oat border border-line font-medium tabular-nums text-ink transition-colors"
+                    >
+                      {score}
+                    </button>
+                  ))}
+                  <span className="text-[12px] text-ink-secondary">很准</span>
+                </div>
+              </div>
+            )}
+
+            <div className="flex items-center gap-2.5 pt-2">
+              <RecStatus rec={selectedRec} />
+              {canSend(selectedRec, 'BOOKMARK') && (
+                <button
+                  disabled={busy}
+                  onClick={() => handleDecision(selectedRec, 'BOOKMARK')}
+                  className="flex-1 py-2.5 rounded-lg bg-ivory hover:bg-oat border border-line font-medium text-ink"
+                >
+                  收藏意向
+                </button>
+              )}
+              {canSend(selectedRec, 'APPLY') && (
+                <button
+                  disabled={busy}
+                  onClick={() => handleDecision(selectedRec, 'APPLY')}
+                  className="flex-1 py-2.5 rounded-lg bg-clay hover:bg-clay-hover text-ivory font-medium"
+                >
+                  提交意向申请
+                </button>
+              )}
             </div>
           </div>
         )}
