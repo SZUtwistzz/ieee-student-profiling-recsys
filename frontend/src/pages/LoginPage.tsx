@@ -1,145 +1,118 @@
-import { useEffect, useState } from 'react';
-import { ArrowRight } from 'lucide-react';
-import { apiRequest, setToken } from '../api';
+import { useState } from 'react';
+import { send, setToken } from '../api';
+import { arrive } from '../lib/address';
+import { personName } from '../lib/format';
+import { useApi } from '../lib/store';
+import { Button, Failed, Field, Problem, Title, useAction } from '../components/ui';
 import type { AuthUser, DemoAccount } from '../types';
 
-interface LoginPageProps {
-  onLoginSuccess: (user: AuthUser) => void;
-}
+const DEMO_PASSWORD = 'Ieee2026!';
+const ROLES: { role: DemoAccount['role']; title: string; does: string }[] = [
+  { role: 'STUDENT', title: '学生', does: '看画像和推荐，申报标签，决定谁能看' },
+  { role: 'MENTOR', title: '导师', does: '找候选学生，发布课题，审核标签' },
+  { role: 'ADMIN', title: '学业中心', does: '看供需图谱，审核标签，调整推荐权重' },
+];
 
-const ROLE_LABEL: Record<string, string> = {
-  STUDENT: '学生',
-  MENTOR: '导师',
-  ADMIN: '学业中心',
-};
-
-export function LoginPage({ onLoginSuccess }: LoginPageProps) {
-  const [username, setUsername] = useState('stu_lin');
-  const [password, setPassword] = useState('Ieee2026!');
-  const [demoAccounts, setDemoAccounts] = useState<DemoAccount[]>([]);
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-
-  useEffect(() => {
-    apiRequest<{ accounts: DemoAccount[] }>('/api/auth/demo-accounts')
-      .then((res) => setDemoAccounts(res.accounts))
-      .catch(() => {});
-  }, []);
-
-  async function doLogin(u: string, p: string) {
-    setError(null);
-    setLoading(true);
-    try {
-      const res = await apiRequest<{ access_token: string; user: AuthUser }>('/api/auth/login', {
-        method: 'POST',
-        body: JSON.stringify({ username: u, password: p }),
-      });
-      setToken(res.access_token);
-      onLoginSuccess(res.user);
-    } catch (err: any) {
-      setError(err.message || '账号或密码不正确');
-    } finally {
-      setLoading(false);
-    }
-  }
+export function LoginPage({ expired, onSignedIn }: { expired: boolean; onSignedIn: (user: AuthUser) => void }) {
+  const demo = useApi<{ accounts: DemoAccount[] }>('/api/auth/demo-accounts');
+  const [username, setUsername] = useState('');
+  const [password, setPassword] = useState('');
+  const signIn = useAction(async (name: string, secret: string) => {
+    const res = await send<{ access_token: string; user: AuthUser }>('POST', '/api/auth/login', {
+      username: name,
+      password: secret,
+    });
+    setToken(res.access_token);
+    arrive();
+    onSignedIn(res.user);
+  });
 
   return (
-    <div className="min-h-screen bg-parchment flex flex-col items-center justify-center px-6 py-12">
-      <div className="w-full max-w-[420px]">
-        {/* Brand Header */}
-        <div className="mb-8 text-center">
-          <div className="inline-flex items-center gap-2 mb-4">
-            <span className="w-2.5 h-2.5 rounded-full bg-clay" />
-            <span className="text-[12px] tracking-[0.08em] uppercase text-ink-secondary font-medium">
-              IEEE Honors Class
-            </span>
-          </div>
-          <h1 className="font-serif text-[32px] font-semibold tracking-[-0.025em] text-ink leading-tight">
-            学生画像与科研推荐
-          </h1>
-        </div>
-
-        {/* Minimal Editorial Card */}
-        <div className="bg-ivory border border-line rounded-2xl p-7 shadow-hairline">
-          <form
-            onSubmit={(e) => {
-              e.preventDefault();
-              doLogin(username, password);
-            }}
-            className="space-y-4"
-          >
-            <div>
-              <label className="block text-[12.5px] font-medium text-ink-secondary mb-1.5">
-                用户名
-              </label>
+    <main className="mx-auto grid min-h-dvh max-w-[1040px] content-center gap-x-20 gap-y-12 px-4 py-12 md:grid-cols-[minmax(0,1fr)_minmax(0,1fr)] md:px-10">
+      <div>
+        <Title page="登录">学生画像与科研推荐</Title>
+        <p className="mt-3 max-w-[30em] text-ink-2">
+          把 IEEE 荣誉班每名学生的成绩、技能、竞赛和科研记录汇成一份画像，再据此推荐导师、课题和竞赛。学生自己决定谁能看到什么。
+        </p>
+        <form
+          className="mt-8 max-w-[360px] space-y-4"
+          onSubmit={(e) => {
+            e.preventDefault();
+            void signIn.run(username.trim(), password);
+          }}
+        >
+          {expired && !signIn.error && <Problem>登录已经过期，请重新登录。</Problem>}
+          {signIn.error && <Problem>{signIn.error}</Problem>}
+          <Field label="用户名">
+            {(control) => (
               <input
+                {...control}
+                className="field"
+                autoComplete="username"
+                autoCapitalize="none"
+                required
                 value={username}
                 onChange={(e) => setUsername(e.target.value)}
-                autoComplete="username"
-                className="w-full px-3.5 py-2.5 text-[14px] bg-parchment border border-line rounded-lg text-ink placeholder:text-ink-muted focus:bg-ivory focus:border-clay transition-colors duration-150"
-                placeholder="输入学号或工号"
               />
-            </div>
-
-            <div>
-              <label className="block text-[12.5px] font-medium text-ink-secondary mb-1.5">
-                密码
-              </label>
+            )}
+          </Field>
+          <Field label="密码">
+            {(control) => (
               <input
+                {...control}
                 type="password"
+                className="field"
+                autoComplete="current-password"
+                required
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
-                autoComplete="current-password"
-                className="w-full px-3.5 py-2.5 text-[14px] bg-parchment border border-line rounded-lg text-ink focus:bg-ivory focus:border-clay transition-colors duration-150"
               />
-            </div>
-
-            {error && (
-              <div className="text-[12.5px] text-rust bg-rust-soft border border-rust-border rounded-lg px-3.5 py-2">
-                {error}
-              </div>
             )}
-
-            <button
-              type="submit"
-              disabled={loading}
-              className="w-full py-2.5 px-4 bg-ink hover:bg-ink/90 text-parchment text-[14px] font-medium rounded-lg transition-colors duration-150 ease-editorial flex items-center justify-center gap-2 disabled:opacity-50"
-            >
-              <span>{loading ? '正在登录...' : '登录'}</span>
-              {!loading && <ArrowRight className="w-4 h-4 stroke-[1.6]" />}
-            </button>
-          </form>
-
-          {/* Compact Quick-Switch Strip */}
-          {demoAccounts.length > 0 && (
-            <div className="mt-7 pt-6 border-t border-line">
-              <div className="text-[12px] text-ink-muted mb-3">快捷切换体验身份</div>
-              <div className="grid grid-cols-2 gap-2">
-                {demoAccounts.map((acc) => (
-                  <button
-                    key={acc.username}
-                    type="button"
-                    disabled={loading}
-                    onClick={() => {
-                      setUsername(acc.username);
-                      setPassword('Ieee2026!');
-                      doLogin(acc.username, 'Ieee2026!');
-                    }}
-                    className="group flex items-center justify-between px-3 py-2 rounded-lg bg-parchment hover:bg-oat border border-line hover:border-line-strong transition-colors duration-150 text-left"
-                  >
-                    <span className="text-[13px] font-medium text-ink truncate">
-                      {acc.display_name.replace(/\(.*\)/, '').trim()}
-                    </span>
-                    <span className="text-[11px] text-ink-muted group-hover:text-clay transition-colors shrink-0 ml-1">
-                      {ROLE_LABEL[acc.role] || acc.role}
-                    </span>
-                  </button>
-                ))}
-              </div>
-            </div>
-          )}
-        </div>
+          </Field>
+          <Button type="submit" look="main" busy={signIn.busy}>
+            {signIn.busy ? '正在登录' : '登录'}
+          </Button>
+        </form>
       </div>
-    </div>
+
+      <section aria-labelledby="demo" className="border-t border-line-2 pt-4 md:border-t-0 md:pt-2">
+        <h2 id="demo" className="text-20">
+          用演示账号进入
+        </h2>
+        {demo.error && !demo.data ? (
+          <div className="mt-4">
+            <Failed what="演示账号" why={demo.error} retry={demo.retry} />
+          </div>
+        ) : (
+          ROLES.map(({ role, title, does }) => (
+            <div key={role} className="mt-5">
+              <p className="text-13 text-ink-2">
+                {title}：{does}
+              </p>
+              <ul className="mt-1 border-t border-line">
+                {(demo.data?.accounts.filter((a) => a.role === role) ?? [undefined]).map((a, i) => (
+                  <li key={a?.username ?? i} className="border-b border-line">
+                    {a ? (
+                      <button
+                        type="button"
+                        className="flex min-h-11 w-full items-center justify-between gap-4 text-left transition-colors hover:bg-linen"
+                        onClick={() => void signIn.run(a.username, DEMO_PASSWORD)}
+                      >
+                        <span>{personName(a.display_name)}</span>
+                        <span className="text-13 text-ink-3">{a.org_label}</span>
+                      </button>
+                    ) : (
+                      <div className="flex min-h-11 items-center">
+                        <div className="bone h-4 w-24" />
+                      </div>
+                    )}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          ))
+        )}
+      </section>
+    </main>
   );
 }

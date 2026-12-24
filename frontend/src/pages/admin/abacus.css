@@ -1,0 +1,282 @@
+/* The one picture on this site that may be bold. Everything around it stays quiet. */
+.abacus svg {
+  position: absolute;
+  inset: 0;
+}
+.abacus .axis text {
+  font-size: 0.75rem;
+  fill: var(--ink-3);
+}
+
+/* rods */
+.abacus .rail,
+.abacus .beads,
+.abacus .tag {
+  transition: transform var(--slow) var(--ease), opacity var(--quick);
+}
+.abacus .rail line {
+  stroke: var(--line-2);
+}
+.abacus .rail.dim {
+  opacity: 0.6;
+}
+.abacus .rail .through {
+  stroke: var(--clay);
+  stroke-width: 1.5;
+}
+.abacus .beam {
+  stroke: var(--ink);
+}
+
+/* threads */
+.abacus .thread {
+  fill: none;
+  stroke: var(--mark-2);
+}
+.abacus .thread.hit {
+  stroke: var(--clay);
+  stroke-width: 1.5;
+}
+.abacus .thread.miss {
+  stroke: var(--mark);
+  stroke-dasharray: 3 3;
+}
+
+/* beads */
+.abacus .ball {
+  cursor: pointer;
+  transition: transform var(--slow) var(--ease), opacity var(--quick);
+}
+.abacus .ball .reach {
+  fill: transparent;
+}
+.abacus .ball circle:not(.reach) {
+  fill: var(--mark);
+}
+.abacus .ball.hit circle:not(.reach) {
+  fill: var(--clay);
+}
+.abacus .ball.hollow circle:not(.reach) {
+  fill: var(--paper);
+  stroke: var(--mark);
+  stroke-width: 1.5;
+}
+.abacus .ball.hollow.hit circle:not(.reach) {
+  stroke: var(--clay);
+}
+.abacus .ball.dim {
+  opacity: 0.16;
+}
+
+/* names on the rods */
+.abacus .tag {
+  position: absolute;
+  top: 0;
+  left: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 2px;
+  padding: 0 7px;
+  font-size: 0.8125rem;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.abacus .tag i {
+  min-width: 14px;
+  background: var(--paper);
+  font-size: 0.75rem;
+  color: var(--ink-3);
+}
+.abacus .tag i:last-child {
+  text-align: right;
+}
+.abacus .tag b {
+  font-weight: 400;
+  background: var(--paper);
+  padding: 0 4px;
+}
+.abacus .tag.hit b {
+  font-weight: 500;
+}
+.abacus .tag.dim {
+  color: var(--ink-3);
+}
+.abacus .tag:hover b {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.abacus .caption,
+.abacus .split {
+  position: absolute;
+  font-size: 0.8125rem;
+  line-height: 1.125rem;
+  color: var(--ink-2);
+}
+.abacus .caption {
+  top: 6px;
+}
+.abacus .caption[data-end] {
+  text-align: right;
+}
+.abacus .split {
+  font-size: 0.75rem;
+  text-align: center;
+  color: var(--ink-3);
+  pointer-events: none;
+}
+.abacus .split span {
+  position: relative;
+  background: var(--paper);
+  padding: 0 8px;
+}
+
+/* the lists beside the picture */
+.abacus h2 {
+  font-size: var(--body);
+  line-height: 1.375rem;
+}
+.abacus header p {
+  font-size: 0.75rem;
+  line-height: 1.25rem;
+  color: var(--ink-3);
+}
+.abacus .kind {
+  display: flex;
+  align-items: center;
+  border-bottom: 1px solid var(--line-2);
+  font-size: 0.75rem;
+  color: var(--ink-3);
+}
+.abacus .target {
+  display: flex;
+  align-items: center;
+  border-bottom: 1px solid var(--line);
+  font-size: 0.8125rem;
+  cursor: pointer;
+}
+.abacus .target i {
+  flex: none;
+  width: 52px;
+  font-size: 0.75rem;
+  color: var(--ink-3);
+}
+.abacus .target i.first {
+  font-weight: 500;
+  color: var(--ink);
+}
+.abacus .target span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.abacus .student {
+  cursor: pointer;
+}
+.abacus .student > span:first-child {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  line-height: 1.5rem;
+  white-space: nowrap;
+}
+.abacus .student b {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-weight: 400;
+}
+.abacus .student small {
+  flex: none;
+  font-size: 0.75rem;
+  color: var(--ink-3);
+}
+.abacus .student > span:first-child i {
+  flex: none;
+  margin-left: auto;
+  font-size: 0.8125rem;
+}
+.abacus :is(.target, .student):hover :is(span, b) {
+  color: var(--clay-text);
+}
+.abacus .target.on span,
+.abacus .student.on b {
+  font-weight: 500;
+  color: var(--clay-text);
+}
+.abacus .target.dim span,
+.abacus .student.dim :is(b, i) {
+  color: var(--ink-3);
+}
+
+/* where a student stands, and stood */
+.abacus .trail {
+  position: relative;
+  display: block;
+  height: 9px;
+  margin: 2px 5px 0;
+  background: linear-gradient(var(--line-2), var(--line-2)) center / 100% 1px no-repeat;
+}
+.abacus .trail i {
+  position: absolute;
+  top: 50%;
+  border-radius: 50%;
+  background: var(--mark-2);
+  transform: translate(-50%, -50%);
+}
+.abacus .trail .path {
+  height: 1.5px;
+  border-radius: 0;
+  transform: translateY(-50%);
+}
+.abacus .trail .past {
+  width: 6px;
+  height: 6px;
+}
+.abacus .trail .now {
+  width: 9px;
+  height: 9px;
+  background: var(--mark);
+  transition: left var(--slow) var(--ease);
+}
+.abacus .student.on .now {
+  background: var(--clay);
+}
+.abacus .student.dim .trail {
+  opacity: 0.4;
+}
+
+/* the arrow keys move this ring, the list itself keeps the focus */
+.abacus [role='listbox']:focus-visible {
+  outline: none;
+}
+.abacus [data-at] {
+  outline: 2px solid var(--clay-text);
+  outline-offset: -1px;
+  border-radius: 2px;
+}
+
+/* two lines under the page title that say what the picture shows. On a narrow page they stay in sight. */
+.note {
+  min-height: 3rem;
+  margin: 2px 0 6px;
+  line-height: 1.5rem;
+  color: var(--ink-2);
+}
+.note b {
+  font-weight: 500;
+  color: var(--ink);
+}
+.note span {
+  display: block;
+  font-size: 0.8125rem;
+}
+@media (max-width: 1119px) {
+  .note {
+    position: sticky;
+    top: 0;
+    z-index: 10;
+    background: var(--paper);
+    padding-block: 8px;
+  }
+}

@@ -2,73 +2,545 @@
 @tailwind components;
 @tailwind utilities;
 
+:root {
+  /* surfaces */
+  --white: #ffffff;
+  --paper: #faf9f5;
+  --linen: #f4f3ec;
+  --oat: #efece3;
+  --scrim: rgb(20 20 19 / 0.32);
+
+  /* text: 17.5, 6.3 and 4.8 to 1 on paper. On oat the lightest text allowed is ink-2. */
+  --ink: #141413;
+  --ink-2: #5e5d59;
+  --ink-3: #706f69;
+
+  /* hairlines */
+  --line: #e8e6dc;
+  --line-2: #d6d3c7;
+
+  /* chart marks, never used for text */
+  --mark: #3d3d3a;
+  --mark-2: #8c8a81;
+  --mark-3: #c4c1b5;
+
+  /* one accent. clay is for marks, clay-text for words and buttons, clay-spot for decoration only. */
+  --clay: #c6613f;
+  --clay-text: #b94d2a;
+  --clay-press: #9f3f20;
+  --clay-spot: #d97757;
+  --bad: #a3372b;
+
+  /* chart series, in this order */
+  --series-1: #c6613f;
+  --series-2: #4284c5;
+  --series-3: #8d325c;
+  --series-4: #76923b;
+
+  --serif: 'Newsreader Variable', 'Noto Serif SC Variable', 'Songti SC', Georgia, serif;
+  --sans: 'Inter Variable', -apple-system, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans SC', sans-serif;
+  --mono: ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
+
+  --radius: 6px;
+  --float: 0 8px 28px rgb(20 20 19 / 0.14);
+  --quick: 150ms;
+  --slow: 240ms;
+  --ease: cubic-bezier(0.22, 1, 0.36, 1);
+
+  /* A pointer hits things from 36px on. Fingers get 44px, and 16px text, below which iOS zooms into a field. */
+  --hit: 36px;
+  --body: 0.9375rem;
+}
+@media (max-width: 767px), (pointer: coarse) {
+  :root {
+    --hit: 44px;
+    --body: 1rem;
+  }
+}
+/* A link inside a sentence looks the same and reacts to a finger 44px high and wide. */
+@media (max-width: 767px), (pointer: coarse) {
+  .link::after {
+    content: '';
+    position: absolute;
+    left: 50%;
+    top: 50%;
+    width: max(100%, var(--hit));
+    height: var(--hit);
+    transform: translate(-50%, -50%);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after,
+  *::backdrop {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}
+
 @layer base {
   html {
-    background-color: #FAF9F5;
-    color: #141413;
-    font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+    background: var(--paper);
+    color: var(--ink);
+    scrollbar-gutter: stable;
   }
-
+  /* what gets the focus stays clear of the bars at the edges */
+  @media (max-width: 1119px) {
+    html {
+      scroll-padding: 72px 0;
+    }
+  }
+  /* a modal dialog holds the page still */
+  html:has(dialog[open]) {
+    overflow: hidden;
+  }
   body {
-    font-family: "Inter", -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", sans-serif;
+    font: 400 var(--body) / 1.7 var(--sans);
+    font-variant-numeric: tabular-nums;
+    text-autospace: normal;
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
   }
-
-  button:focus-visible,
-  input:focus-visible,
-  select:focus-visible,
-  textarea:focus-visible {
-    outline: 2px solid #D97757;
+  h1,
+  h2,
+  h3 {
+    font-family: var(--serif);
+    font-weight: 400;
+    text-wrap: pretty;
+  }
+  h1:focus,
+  h2:focus {
+    outline: none;
+  }
+  p {
+    text-wrap: pretty;
+  }
+  i,
+  em {
+    font-style: normal;
+  }
+  th {
+    font-weight: 400;
+    text-align: left;
+  }
+  ::selection {
+    background: #f3d9ce;
+  }
+  :focus-visible {
+    outline: 2px solid var(--clay-text);
     outline-offset: 2px;
+    border-radius: 2px;
+  }
+  input::placeholder,
+  textarea::placeholder {
+    color: var(--ink-3);
+    opacity: 1;
   }
 }
 
-.tabular-nums {
-  font-variant-numeric: tabular-nums;
+@layer components {
+  /* ---------- controls ---------- */
+  .btn {
+    @apply inline-flex items-center justify-center gap-2 whitespace-nowrap rounded border border-line-2 bg-paper px-3.5 text-body text-ink transition-colors;
+    min-width: var(--hit);
+    min-height: var(--hit);
+  }
+  .btn:hover:not(:disabled) {
+    background: var(--oat);
+  }
+  .btn-main {
+    @apply border-clay-text bg-clay-text text-white;
+  }
+  .btn-main:hover:not(:disabled) {
+    border-color: var(--clay-press);
+    background: var(--clay-press);
+  }
+  .btn-quiet {
+    @apply border-transparent bg-transparent px-2 text-ink-2;
+  }
+  .btn-quiet:hover:not(:disabled) {
+    background: none;
+    color: var(--ink);
+    text-decoration: underline;
+    text-underline-offset: 3px;
+  }
+  .btn-done,
+  .btn-done:hover:not(:disabled) {
+    cursor: default;
+    border-color: transparent;
+    background: none;
+    color: var(--ink-2);
+  }
+  .btn:disabled {
+    cursor: not-allowed;
+    border-color: var(--line);
+    background: var(--linen);
+    color: var(--ink-3);
+  }
+  .btn[aria-busy='true'] {
+    cursor: progress;
+  }
+  .link {
+    @apply relative inline-flex items-center text-clay-text underline;
+    text-underline-offset: 3px;
+    min-height: 24px;
+  }
+  .link:hover {
+    color: var(--clay-press);
+  }
+  .field {
+    @apply w-full rounded border border-mark-2 bg-white px-3 py-1.5 text-body text-ink transition-colors;
+    min-height: var(--hit);
+  }
+  /* the browser gives a select its own height and arrow */
+  select.field {
+    appearance: none;
+    height: 40px;
+    padding-right: 32px;
+    background-image: linear-gradient(45deg, transparent 50%, var(--ink-2) 50%), linear-gradient(-45deg, transparent 50%, var(--ink-2) 50%);
+    background-position: calc(100% - 17px) 55%, calc(100% - 12px) 55%;
+    background-size: 5px 5px;
+    background-repeat: no-repeat;
+  }
+  .field:focus-visible {
+    border-color: var(--clay-text);
+    outline-offset: 0;
+    border-radius: var(--radius);
+  }
+  .field[aria-invalid='true'] {
+    border-color: var(--bad);
+  }
+  .label {
+    @apply mb-1 block text-13 text-ink-2;
+  }
+  .source {
+    @apply text-12 text-ink-3;
+  }
+
+  /* one choice out of a few */
+  .choices {
+    @apply flex flex-wrap items-center gap-x-1;
+  }
+  .choices > button {
+    @apply border-b-2 border-transparent px-2 text-body text-ink-2 transition-colors;
+    min-width: var(--hit);
+    min-height: var(--hit);
+  }
+  .choices > button:hover {
+    color: var(--ink);
+  }
+  .choices > button[aria-pressed='true'] {
+    @apply border-clay font-medium text-ink;
+  }
+
+  /* on or off */
+  .switch {
+    @apply relative inline-flex shrink-0 items-center rounded-full border border-mark-2 bg-paper transition-colors;
+    width: 40px;
+    height: 24px;
+  }
+  .switch::before {
+    content: '';
+    width: 14px;
+    height: 14px;
+    margin-left: 4px;
+    border-radius: 50%;
+    background: var(--mark-2);
+    transition: transform var(--quick) var(--ease), background-color var(--quick);
+  }
+  .switch[aria-checked='true'] {
+    border-color: var(--mark);
+    background: var(--mark);
+  }
+  .switch[aria-checked='true']::before {
+    background: var(--paper);
+    transform: translateX(16px);
+  }
+  /* the round part stays 24px high, the part that reacts grows to the finger size */
+  .switch::after {
+    content: '';
+    position: absolute;
+    inset: calc((22px - var(--hit)) / 2) -4px;
+  }
+
+  /* a native checkbox. The label around it is what a finger hits. */
+  .tick {
+    width: 17px;
+    height: 17px;
+    margin: 0;
+    accent-color: var(--mark);
+    cursor: pointer;
+  }
+  .tick:disabled {
+    cursor: not-allowed;
+  }
+
+  .range {
+    @apply w-full cursor-pointer appearance-none bg-transparent;
+    height: var(--hit);
+    background: linear-gradient(var(--mark-2), var(--mark-2)) center / 100% 1px no-repeat;
+  }
+  .range::-webkit-slider-thumb {
+    -webkit-appearance: none;
+    width: 18px;
+    height: 18px;
+    border: 3px solid var(--paper);
+    border-radius: 50%;
+    background: var(--mark);
+  }
+  .range::-moz-range-thumb {
+    width: 12px;
+    height: 12px;
+    border: 3px solid var(--paper);
+    border-radius: 50%;
+    background: var(--mark);
+  }
+
+  /* ---------- marks: a full bead is settled, a hollow one is waiting ---------- */
+  .bead {
+    display: inline-block;
+    flex: none;
+    width: 9px;
+    height: 9px;
+    border-radius: 50%;
+    background: var(--mark);
+  }
+  .bead.waiting {
+    border: 1.5px solid var(--mark);
+    background: var(--paper);
+  }
+  .bead.part {
+    border: 1.5px solid var(--mark);
+    background: linear-gradient(90deg, var(--mark) 50%, var(--paper) 50%);
+  }
+  .bead.off {
+    border-radius: 0;
+    background: linear-gradient(var(--mark-2), var(--mark-2)) center / 100% 1.5px no-repeat;
+  }
+  .bead.key {
+    background: var(--clay);
+  }
+  /* a bead and its word, on the same baseline as the text around them */
+  .marked {
+    display: inline-flex;
+    align-items: baseline;
+    gap: 8px;
+    white-space: nowrap;
+  }
+  .marked > .bead {
+    transform: translateY(-1px);
+  }
+
+  /* what a score is made of: each part is weight × score, together they reach the total on a line of 100.
+     The bar and its key take their colors from the same four places. */
+  :is(.stack, .parts) > :nth-child(1) {
+    --part: var(--clay);
+  }
+  :is(.stack, .parts) > :nth-child(2) {
+    --part: var(--mark);
+  }
+  :is(.stack, .parts) > :nth-child(3) {
+    --part: var(--mark-2);
+  }
+  :is(.stack, .parts) > :nth-child(4) {
+    --part: var(--mark-3);
+  }
+  /* the four abilities wear the colors that they have in the growth chart */
+  .abilities > :nth-child(1) {
+    --part: var(--series-1);
+  }
+  .abilities > :nth-child(2) {
+    --part: var(--series-2);
+  }
+  .abilities > :nth-child(3) {
+    --part: var(--series-3);
+  }
+  .abilities > :nth-child(4) {
+    --part: var(--series-4);
+  }
+  .stack {
+    display: flex;
+    gap: 2px;
+    height: 10px;
+    background: linear-gradient(var(--line-2), var(--line-2)) center / 100% 1px no-repeat;
+  }
+  .stack > i {
+    height: 100%;
+    background: var(--part);
+    transition: width var(--slow) var(--ease);
+  }
+  .part {
+    display: inline-block;
+    flex: none;
+    width: 10px;
+    height: 10px;
+    background: var(--part);
+  }
+
+  /* one score on a line from 0 to 100 */
+  .rod {
+    position: relative;
+    display: block;
+    height: 9px;
+    background: linear-gradient(var(--line-2), var(--line-2)) center / 100% 1px no-repeat;
+  }
+  .rod > .bead {
+    position: absolute;
+    top: 0;
+    transform: translateX(-50%);
+    transition: left var(--slow) var(--ease);
+  }
+
+  /* ---------- tables: hairlines only, numbers line up on the right ---------- */
+  .table {
+    @apply w-full border-collapse text-body;
+  }
+  .table th,
+  .table td {
+    @apply border-b border-line py-2.5 pr-5 align-baseline;
+  }
+  .table th:last-child,
+  .table td:last-child {
+    padding-right: 0;
+  }
+  .table thead th {
+    @apply border-line-2 py-2 text-12 text-ink-3;
+  }
+  .table .n {
+    text-align: right;
+    white-space: nowrap;
+  }
+
+  /* ---------- waiting ---------- */
+  .bone {
+    border-radius: 2px;
+    background: var(--oat);
+    animation: breathe 1.6s ease-in-out infinite;
+  }
+
+  /* ---------- dialogs: native <dialog>, so focus, Esc and the page behind are handled by the browser ---------- */
+  .drawer,
+  .confirm {
+    @apply m-0 max-h-none max-w-none border-0 bg-paper p-0 text-ink;
+  }
+  .drawer {
+    position: fixed;
+    inset: 0 0 0 auto;
+    width: min(560px, 100vw);
+    height: 100dvh;
+    border-left: 1px solid var(--line-2);
+  }
+  .drawer[open] {
+    display: flex;
+    flex-direction: column;
+    animation: from-right var(--slow) var(--ease);
+  }
+  .confirm {
+    position: fixed;
+    inset: 0;
+    margin: auto;
+    width: min(440px, calc(100vw - 32px));
+    height: fit-content;
+    border-radius: var(--radius);
+    box-shadow: var(--float);
+  }
+  .confirm[open] {
+    animation: settle var(--quick) var(--ease);
+  }
+  dialog::backdrop {
+    background: var(--scrim);
+    animation: appear var(--quick) linear;
+  }
 }
 
-/* Custom minimalist range slider in Terracotta */
-input[type="range"].editorial-range {
-  -webkit-appearance: none;
-  appearance: none;
-  height: 4px;
-  border-radius: 999px;
-  background: #E8E6DC;
-  outline: none;
+/* On a phone every row of a table becomes a block and each cell carries its column name. */
+@media (max-width: 767px) {
+  :is(.table-stack, .table-cards) thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+  :is(.table-stack, .table-cards),
+  :is(.table-stack, .table-cards) tbody {
+    display: block;
+  }
+  :is(.table-stack, .table-cards) :is(th, td) {
+    border: 0;
+    padding: 0;
+  }
+  :is(.table-stack, .table-cards) :is(th, td)::before {
+    content: attr(data-label);
+    flex: none;
+    font-size: 0.8125rem;
+    font-weight: 400;
+    color: var(--ink-3);
+  }
+  :is(.table-stack, .table-cards) [data-title]::before {
+    content: none;
+  }
+  /* name on the left, value on the right */
+  .table-stack tr {
+    display: block;
+    border-bottom: 1px solid var(--line);
+    padding: 10px 0;
+  }
+  .table-stack :is(th, td) {
+    display: flex;
+    justify-content: space-between;
+    gap: 16px;
+    padding: 2px 0;
+    text-align: right;
+  }
+  .table-stack [data-title] {
+    justify-content: flex-start;
+    text-align: left;
+    font-weight: 500;
+  }
+  /* four numbers side by side under the title */
+  .table-cards tr {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 8px 14px;
+    border-bottom: 1px solid var(--line);
+    padding: 14px 0;
+  }
+  .table-cards :is(th, td)::before {
+    display: block;
+  }
+  .table-cards .n {
+    text-align: left;
+  }
+  .table-cards [data-title] {
+    grid-column: span 3;
+  }
+  .table-cards [data-title='wide'] {
+    grid-column: 1 / -1;
+  }
 }
 
-input[type="range"].editorial-range::-webkit-slider-thumb {
-  -webkit-appearance: none;
-  appearance: none;
-  width: 14px;
-  height: 14px;
-  border-radius: 50%;
-  background: #D97757;
-  border: 2px solid #FFFFFF;
-  box-shadow: 0 0 0 1px #D97757;
-  cursor: pointer;
-  transition: transform 160ms cubic-bezier(0.22, 1, 0.36, 1);
+@keyframes breathe {
+  50% {
+    opacity: 0.5;
+  }
 }
-
-input[type="range"].editorial-range::-webkit-slider-thumb:hover {
-  transform: scale(1.12);
+@keyframes from-right {
+  from {
+    transform: translateX(48px);
+    opacity: 0;
+  }
 }
-
-@keyframes fadeIn {
-  from { opacity: 0; transform: translateY(4px); }
-  to { opacity: 1; transform: translateY(0); }
+@keyframes settle {
+  from {
+    transform: translateY(8px);
+    opacity: 0;
+  }
 }
-
-@keyframes slideInRight {
-  from { transform: translateX(100%); }
-  to { transform: translateX(0); }
-}
-
-.animate-fade-in {
-  animation: fadeIn 180ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
-}
-
-.animate-slide-right {
-  animation: slideInRight 220ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+@keyframes appear {
+  from {
+    opacity: 0;
+  }
 }
