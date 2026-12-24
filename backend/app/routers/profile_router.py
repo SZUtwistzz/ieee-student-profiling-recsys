@@ -1,3 +1,4 @@
+import re
 import time
 from typing import Any
 
@@ -8,6 +9,56 @@ from app.db import call_proc, execute, fetch_all, fetch_one
 from app.schemas import CreateSnapshotRequest, RefreshWideRequest
 
 router = APIRouter(prefix="/api/profiles", tags=["Student Profiles & Snapshots"])
+
+# student_profile_wide and student_profile_snapshot columns hidden when the viewer lacks access to each scoring module
+WIDE_FIELDS_BY_MODULE = {
+    "GPA_GRADES": ("gpa", "total_credits", "course_count", "academic_radar_score"),
+    "SKILL_TAGS": (
+        "approved_tag_count", "pending_tag_count", "skill_radar_score", "approved_tags_json", "tags_snapshot_json",
+    ),
+    "COMPETITION": ("competition_count", "competition_award_score", "competition_radar_score"),
+    "RESEARCH": ("research_project_count", "research_output_count", "research_score", "research_radar_score"),
+}
+
+
+def module_permissions(student_id: int, viewer_user_id: int) -> dict[str, bool]:
+    """Which modules of the student the viewer may see, decided in the database by fn_check_privacy_access."""
+    row = fetch_one(
+        """
+        SELECT
+          fn_check_privacy_access(%(student)s, %(viewer)s, 'GPA_GRADES')  AS GPA_GRADES,
+          fn_check_privacy_access(%(student)s, %(viewer)s, 'SKILL_TAGS')  AS SKILL_TAGS,
+          fn_check_privacy_access(%(student)s, %(viewer)s, 'COMPETITION') AS COMPETITION,
+          fn_check_privacy_access(%(student)s, %(viewer)s, 'RESEARCH')    AS RESEARCH,
+          fn_check_privacy_access(%(student)s, %(viewer)s, 'CONTACT')     AS CONTACT
+        """,
+        {"student": student_id, "viewer": viewer_user_id},
+    )
+    return {module: bool(allowed) for module, allowed in row.items()}
+
+
+def redact_wide_profile(wide: dict[str, Any], perms: dict[str, bool]) -> None:
+    """Blank, in place, every wide-table or snapshot field the viewer is not authorized to see."""
+    for module, fields in WIDE_FIELDS_BY_MODULE.items():
+        if perms[module]:
+            continue
+        # overall_index_score is a fixed weighted sum of the four module scores, so a
+        # single hidden module could be solved for from the three visible ones.
+        for field in (*fields, "overall_index_score"):
+            if field in wide:
+                wide[field] = [] if field.endswith("_json") else None
+
+
+# Auto-generated course tags quote the grade they came from ("机器学习 94分"), so that text is
+# GPA_GRADES data too; the lookahead spares words like 分布, 分类, 分割, 分析 and 分钟.
+COURSE_SCORE = re.compile(r"\d\s*分(?![布类割析钟])")
+
+
+def redact_score_evidence(tags: list[dict[str, Any]]) -> None:
+    """Blank, in place, tag evidence quoting a course score, for viewers without GPA_GRADES access."""
+    for tag in tags:
+        if COURSE_SCORE.search(tag["evidence_text"] or ""):
+            tag["evidence_text"] = None
 
 
 def _load_authorized_profile(student_id: int, viewer: dict[str, Any], record_audit: bool = True) -> dict[str, Any]:
@@ -26,33 +77,7 @@ def _load_authorized_profile(student_id: int, viewer: dict[str, Any], record_aud
     wide = fetch_one("SELECT * FROM student_profile_wide WHERE student_id = %s", (student_id,))
     realtime = fetch_one("SELECT * FROM v_student_profile_realtime WHERE student_id = %s", (student_id,))
 
-    # Database-level privacy authorization check via stored function fn_check_privacy_access
-    perm_row = fetch_one(
-        """
-        SELECT
-          fn_check_privacy_access(%s, %s, 'GPA_GRADES')  AS allow_gpa_grades,
-          fn_check_privacy_access(%s, %s, 'SKILL_TAGS')  AS allow_skill_tags,
-          fn_check_privacy_access(%s, %s, 'COMPETITION') AS allow_competition,
-          fn_check_privacy_access(%s, %s, 'RESEARCH')    AS allow_research,
-          fn_check_privacy_access(%s, %s, 'CONTACT')     AS allow_contact
-        """,
-        (
-            student_id, viewer["user_id"],
-            student_id, viewer["user_id"],
-            student_id, viewer["user_id"],
-            student_id, viewer["user_id"],
-            student_id, viewer["user_id"],
-        ),
-    ) or {}
-
-    perms = {
-        "GPA_GRADES": bool(perm_row.get("allow_gpa_grades", 0)),
-        "SKILL_TAGS": bool(perm_row.get("allow_skill_tags", 0)),
-        "COMPETITION": bool(perm_row.get("allow_competition", 0)),
-        "RESEARCH": bool(perm_row.get("allow_research", 0)),
-        "CONTACT": bool(perm_row.get("allow_contact", 0)),
-    }
-
+    perms = module_permissions(student_id, viewer["user_id"])
     accessed_modules = ["BASIC"] + [m for m, ok in perms.items() if ok]
     denied_modules = [m for m, ok in perms.items() if not ok]
     if not denied_modules:
@@ -106,25 +131,7 @@ def _load_authorized_profile(student_id: int, viewer: dict[str, Any], record_aud
         student["email"] = "已由隐私策略脱敏"
 
     if wide:
-        if not perms["GPA_GRADES"]:
-            wide["gpa"] = None
-            wide["total_credits"] = None
-            wide["course_count"] = None
-            wide["academic_radar_score"] = None
-        if not perms["SKILL_TAGS"]:
-            wide["approved_tag_count"] = None
-            wide["pending_tag_count"] = None
-            wide["skill_radar_score"] = None
-            wide["approved_tags_json"] = []
-        if not perms["COMPETITION"]:
-            wide["competition_count"] = None
-            wide["competition_award_score"] = None
-            wide["competition_radar_score"] = None
-        if not perms["RESEARCH"]:
-            wide["research_project_count"] = None
-            wide["research_output_count"] = None
-            wide["research_score"] = None
-            wide["research_radar_score"] = None
+        redact_wide_profile(wide, perms)
 
     grades = (
         fetch_all(
@@ -193,6 +200,8 @@ def _load_authorized_profile(student_id: int, viewer: dict[str, Any], record_aud
         if perms["SKILL_TAGS"]
         else []
     )
+    if not perms["GPA_GRADES"]:
+        redact_score_evidence(tags)
 
     return {
         "student": student,
@@ -237,6 +246,9 @@ def list_students(
         conditions.append("w.gpa >= %s")
         params.append(min_gpa)
 
+    # Mentors get a neutral order: sorting by score would reveal the ranking of redacted students
+    order_by = "w.student_no ASC" if user["role"] == "MENTOR" else "w.overall_index_score DESC, w.gpa DESC"
+
     rows = fetch_all(
         f"""
         SELECT
@@ -247,26 +259,21 @@ def list_students(
           fn_check_privacy_access(w.student_id, %s, 'RESEARCH')    AS can_view_research
         FROM student_profile_wide w
         WHERE {" AND ".join(conditions)}
-        ORDER BY w.overall_index_score DESC, w.gpa DESC
+        ORDER BY {order_by}
         """,
         tuple([user["user_id"]] * 4 + params),
     )
 
-    # Redact GPA/research fields in list view for mentors lacking authorization
-    if user["role"] == "MENTOR":
-        for row in rows:
-            if not row["can_view_gpa"]:
-                row["gpa"] = None
-                row["academic_radar_score"] = None
-            if not row["can_view_tags"]:
-                row["approved_tags_json"] = []
-                row["skill_radar_score"] = None
-            if not row["can_view_comp"]:
-                row["competition_count"] = None
-                row["competition_radar_score"] = None
-            if not row["can_view_research"]:
-                row["research_project_count"] = None
-                row["research_radar_score"] = None
+    for row in rows:
+        redact_wide_profile(
+            row,
+            {
+                "GPA_GRADES": bool(row["can_view_gpa"]),
+                "SKILL_TAGS": bool(row["can_view_tags"]),
+                "COMPETITION": bool(row["can_view_comp"]),
+                "RESEARCH": bool(row["can_view_research"]),
+            },
+        )
 
     return {"students": rows}
 
@@ -297,10 +304,9 @@ def refresh_wide_table(
 def get_student_snapshots(student_id: int, user: dict = Depends(get_current_user)):
     if user["role"] == "STUDENT" and int(user["student_id"]) != student_id:
         raise HTTPException(status_code=403, detail="只能查看本人的画像快照")
-    if user["role"] == "MENTOR":
-        allowed = fetch_one("SELECT fn_check_privacy_access(%s, %s, 'RESEARCH') AS ok", (student_id, user["user_id"]))
-        if not allowed or not allowed["ok"]:
-            return {"snapshots": [], "redacted": True}
+    perms = module_permissions(student_id, user["user_id"])
+    if not perms["RESEARCH"]:
+        return {"snapshots": [], "redacted": True}
 
     rows = fetch_all(
         """
@@ -312,7 +318,9 @@ def get_student_snapshots(student_id: int, user: dict = Depends(get_current_user
         """,
         (student_id,),
     )
-    return {"snapshots": rows, "redacted": False}
+    for row in rows:
+        redact_wide_profile(row, perms)
+    return {"snapshots": rows, "redacted": not all(perms[module] for module in WIDE_FIELDS_BY_MODULE)}
 
 
 @router.post("/snapshots")

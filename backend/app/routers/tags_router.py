@@ -2,6 +2,7 @@ from fastapi import APIRouter, Depends, HTTPException
 
 from app.auth import get_current_user, require_roles
 from app.db import call_proc, execute, fetch_all, fetch_one
+from app.routers.profile_router import module_permissions, redact_score_evidence, redact_wide_profile
 from app.schemas import CreateTagCatalogRequest, StudentTagDeclareRequest, TagReviewRequest
 
 router = APIRouter(prefix="/api/tags", tags=["Tag Taxonomy & Review Workflow"])
@@ -59,6 +60,8 @@ def list_student_tags(student_id: int, user: dict = Depends(get_current_user)):
         """,
         (student_id,),
     )
+    if not module_permissions(student_id, user["user_id"])["GPA_GRADES"]:
+        redact_score_evidence(tags)
     return {"tags": tags}
 
 
@@ -141,9 +144,15 @@ def list_pending_reviews(_: dict = Depends(require_roles("ADMIN", "MENTOR"))):
 
 @router.post("/reviews")
 def submit_tag_review(body: TagReviewRequest, user: dict = Depends(require_roles("ADMIN", "MENTOR"))):
-    st = fetch_one("SELECT student_tag_id, student_id FROM student_tag WHERE student_tag_id = %s", (body.student_tag_id,))
+    st = fetch_one(
+        "SELECT student_tag_id, student_id, review_status FROM student_tag WHERE student_tag_id = %s",
+        (body.student_tag_id,),
+    )
     if not st:
         raise HTTPException(status_code=404, detail="待审核标签不存在")
+    # Only what the queue above lists: reopening an approved course tag would show its score to every mentor there
+    if st["review_status"] not in ("PENDING", "REVISION_REQUIRED"):
+        raise HTTPException(status_code=409, detail="这个标签已经审核过了")
 
     # Inserting into tag_review_log fires trigger `trg_tag_review_after_insert`
     review_log_id = execute(
@@ -167,6 +176,11 @@ def submit_tag_review(body: TagReviewRequest, user: dict = Depends(require_roles
             "SELECT student_id, approved_tag_count, pending_tag_count, is_dirty, version_no, overall_index_score FROM student_profile_wide WHERE student_id = %s",
             (st["student_id"],),
         )
+
+    perms = module_permissions(st["student_id"], user["user_id"])
+    for wide in (after_trigger_wide, refreshed_wide):
+        if wide:
+            redact_wide_profile(wide, perms)
 
     updated_tag = fetch_one("SELECT * FROM student_tag WHERE student_tag_id = %s", (body.student_tag_id,))
     return {

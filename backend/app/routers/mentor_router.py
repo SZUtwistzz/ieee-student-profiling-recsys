@@ -2,6 +2,7 @@ from fastapi import APIRouter, Depends, HTTPException
 
 from app.auth import get_current_user, require_roles
 from app.db import call_proc, execute, fetch_all, fetch_one
+from app.routers.recommendations_router import redact_academic_fit
 from app.schemas import CreateResearchProjectRequest
 
 router = APIRouter(prefix="/api/mentor", tags=["Mentor Workspace & Targets"])
@@ -38,11 +39,11 @@ def mentor_overview(user: dict = Depends(require_roles("MENTOR"))):
         """,
         (mentor_id,),
     )
-    matched_candidates = fetch_all(
+    candidates = fetch_all(
         """
         SELECT
           rr.student_id, s.student_no, s.full_name, s.grade_year, s.major_track,
-          rr.tag_match_score, rr.academic_fit_score, rr.research_comp_score, rr.total_score,
+          rr.tag_match_score, rr.academic_fit_score, rr.research_comp_score, rr.feedback_pref_score, rr.total_score,
           rr.matched_tags_json, rr.latest_action,
           fn_check_privacy_access(rr.student_id, %s, 'GPA_GRADES') AS can_view_gpa,
           CASE WHEN fn_check_privacy_access(rr.student_id, %s, 'GPA_GRADES') = 1 THEN w.gpa ELSE NULL END AS visible_gpa
@@ -50,16 +51,21 @@ def mentor_overview(user: dict = Depends(require_roles("MENTOR"))):
         JOIN student s              ON s.student_id = rr.student_id
         JOIN student_profile_wide w ON w.student_id = rr.student_id
         WHERE rr.target_type = 'MENTOR' AND rr.target_id = %s AND rr.is_dismissed = 0
-        ORDER BY rr.total_score DESC
-        LIMIT 10
         """,
         (user["user_id"], user["user_id"], mentor_id),
     )
+    rule = fetch_one("SELECT * FROM rec_scoring_rule WHERE target_type = 'MENTOR' AND is_active = 1")
+    for candidate in candidates:
+        if not candidate["can_view_gpa"]:
+            redact_academic_fit(candidate, rule)
+        del candidate["feedback_pref_score"]
+    # Sorted here and not in SQL: the stored total would place students who hide their grades by their GPA
+    candidates.sort(key=lambda candidate: (-candidate["total_score"], candidate["student_no"]))
     return {
         "mentor": mentor,
         "mentor_tags": mentor_tags,
         "projects": projects,
-        "matched_candidates": matched_candidates,
+        "matched_candidates": candidates[:10],
     }
 
 
