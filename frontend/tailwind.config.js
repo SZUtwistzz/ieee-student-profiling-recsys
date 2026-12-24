@@ -1,58 +1,40 @@
+/** Every value here points at a token in src/index.css, so a color, size or speed is changed in one place. */
+const token = (name) => `var(--${name})`;
+
 /** @type {import('tailwindcss').Config} */
 export default {
   content: ['./index.html', './src/**/*.{ts,tsx}'],
   theme: {
-    extend: {
-      colors: {
-        parchment: '#FAF9F5',
-        linen: '#F4F3EC',
-        oat: '#EFECE3',
-        ivory: '#FFFFFF',
-        ink: {
-          DEFAULT: '#141413',
-          secondary: '#5E5D59',
-          muted: '#87867F',
-        },
-        line: {
-          DEFAULT: '#E8E6DC',
-          strong: '#D6D3C7',
-        },
-        clay: {
-          DEFAULT: '#D97757',
-          hover: '#C46345',
-          soft: '#FAF0EB',
-          border: '#EED2C6',
-        },
-        sage: {
-          DEFAULT: '#3D6B59',
-          soft: '#EEF4F1',
-          border: '#D3E3DB',
-        },
-        ochre: {
-          DEFAULT: '#9A6B2F',
-          soft: '#FBF5EB',
-          border: '#ECE0CA',
-        },
-        rust: {
-          DEFAULT: '#A8443A',
-          soft: '#FBEFEE',
-          border: '#EED4D2',
-        },
-      },
-      fontFamily: {
-        serif: ['"Newsreader"', '"Noto Serif SC"', '"Songti SC"', 'Georgia', 'serif'],
-        sans: ['"Inter"', '-apple-system', 'BlinkMacSystemFont', '"PingFang SC"', '"Hiragino Sans GB"', 'sans-serif'],
-        mono: ['"SF Mono"', 'ui-monospace', 'SFMono-Regular', 'Menlo', 'Monaco', 'Consolas', 'monospace'],
-      },
-      transitionTimingFunction: {
-        editorial: 'cubic-bezier(0.22, 1, 0.36, 1)',
-      },
-      boxShadow: {
-        hairline: '0 1px 2px rgba(20, 20, 19, 0.04)',
-        drawer: '-8px 0 32px rgba(20, 20, 19, 0.08)',
-        toast: '0 6px 20px rgba(20, 20, 19, 0.12)',
-      },
+    screens: { sm: '560px', md: '768px', lg: '1120px', xl: '1320px' },
+    colors: {
+      transparent: 'transparent',
+      current: 'currentColor',
+      white: token('white'),
+      paper: token('paper'),
+      linen: token('linen'),
+      oat: token('oat'),
+      ink: { DEFAULT: token('ink'), 2: token('ink-2'), 3: token('ink-3') },
+      line: { DEFAULT: token('line'), 2: token('line-2') },
+      mark: { DEFAULT: token('mark'), 2: token('mark-2') },
+      clay: { DEFAULT: token('clay'), text: token('clay-text') },
+      bad: token('bad'),
     },
+    // Six sizes. Body text is 15px, or 16px under a finger, and nothing is smaller than 12px.
+    fontSize: {
+      12: ['0.75rem', '1.125rem'],
+      13: ['0.8125rem', '1.375rem'],
+      body: [token('body'), '1.625rem'],
+      20: ['1.25rem', '1.875rem'],
+      28: ['1.75rem', '2.5rem'],
+      40: ['2.5rem', '3.375rem'],
+    },
+    fontWeight: { normal: '400', medium: '500' },
+    fontFamily: { serif: token('serif'), sans: token('sans'), mono: token('mono') },
+    borderRadius: { none: '0', DEFAULT: token('radius'), full: '9999px' },
+    transitionDuration: { DEFAULT: token('quick'), slow: token('slow') },
+    transitionTimingFunction: { DEFAULT: token('ease') },
+    boxShadow: { none: 'none', float: token('float') },
+    extend: {},
   },
   plugins: [],
 };
