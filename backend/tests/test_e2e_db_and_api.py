@@ -1,7 +1,7 @@
 from fastapi.testclient import TestClient
 import pytest
 
-from app.db import fetch_all
+from app.db import call_proc, execute, fetch_all, fetch_one
 from app.main import app
 from app.routers import profile_router
 
@@ -490,3 +490,183 @@ def test_score_rule_catches_free_text_but_not_other_words_starting_with_fen():
     tags = [{"evidence_text": text} for text in hidden + kept]
     profile_router.redact_score_evidence(tags)
     assert [t["evidence_text"] for t in tags] == [None] * len(hidden) + kept
+
+
+# Seed students who hide grades from mentor_wang.
+GRADES_HIDDEN_FROM_WANG = (1, 3, 8, 9)
+
+
+def recompute_everything():
+    call_proc("sp_refresh_student_profile_wide", (None,))
+    call_proc("sp_compute_recommendations", (None, "ALL"))
+
+
+def recommendations(username: str, student_id: int) -> list[dict]:
+    resp = client.get(f"/api/recommendations/student/{student_id}", headers=login_headers(username))
+    assert resp.status_code == 200, resp.text
+    return resp.json()["recommendations"]
+
+
+def candidates(username: str) -> list[dict]:
+    resp = client.get("/api/mentor/overview", headers=login_headers(username))
+    assert resp.status_code == 200, resp.text
+    return resp.json()["matched_candidates"]
+
+
+def test_snapshots_hide_grades_from_mentors_without_access():
+    path = "/api/profiles/snapshots/1"
+    full = client.get(path, headers=login_headers("admin")).json()
+    stored = fetch_all("SELECT snapshot_id, gpa FROM student_profile_snapshot WHERE student_id = 1")
+    assert {s["snapshot_id"]: s["gpa"] for s in full["snapshots"]} == {r["snapshot_id"]: r["gpa"] for r in stored}
+
+    blank = dict.fromkeys(["gpa", "total_credits", "academic_radar_score", "overall_index_score"])
+    seen = client.get(path, headers=login_headers("mentor_wang")).json()
+    assert seen == {"snapshots": [{**s, **blank} for s in full["snapshots"]], "redacted": True}
+
+    assert full["redacted"] is False
+    for username in ("mentor_chen", "stu_lin"):
+        assert client.get(path, headers=login_headers(username)).json() == full
+
+
+def settled(answer):
+    """The answer without what any recompute may change: generated_at, and the order MySQL lists the tags in."""
+    if isinstance(answer, dict):
+        return {
+            key: sorted(map(str, value)) if key == "tags" or key.endswith("_json") else settled(value)
+            for key, value in answer.items()
+            if key != "generated_at"
+        }
+    return [settled(item) for item in answer] if isinstance(answer, list) else answer
+
+
+def test_rewriting_hidden_grades_changes_nothing_a_mentor_sees():
+    """Scores, ranks and list order are all computed from the GPA, so any of them could give it away."""
+    wang_hdr = login_headers("mentor_wang")
+    per_student = ["/api/profiles/students/{}", "/api/tags/student/{}", "/api/recommendations/student/{}"]
+    paths = ["/api/profiles/students", "/api/mentor/overview"]
+    paths += [path.format(student_id) for path in per_student for student_id in GRADES_HIDDEN_FROM_WANG]
+
+    def answers() -> dict:
+        return {path: settled(client.get(path, headers=wang_hdr).json()) for path in paths}
+
+    recompute_everything()
+    before = answers()
+    real_fit = [r["academic_fit_score"] for r in recommendations("admin", 3)]
+    try:
+        # Turn the best of these students into the worst. Only the wide table is touched, so a refresh restores it.
+        execute(
+            """
+            UPDATE student_profile_wide
+            SET gpa = 7 - gpa, total_credits = total_credits + 1, course_count = course_count + 1,
+                academic_radar_score = 100 - academic_radar_score, overall_index_score = 100 - overall_index_score
+            WHERE student_id IN %s
+            """,
+            (GRADES_HIDDEN_FROM_WANG,),
+        )
+        call_proc("sp_compute_recommendations", (None, "ALL"))
+        assert [r["academic_fit_score"] for r in recommendations("admin", 3)] != real_fit
+        after = answers()
+    finally:
+        recompute_everything()
+    assert [path for path in paths if after[path] != before[path]] == []
+
+
+def test_mentors_without_grade_access_get_the_total_of_a_student_at_the_threshold():
+    seen = recommendations("mentor_wang", 3)
+    totals = {(r["target_type"], r["target_id"]): r["total_score"] for r in seen}
+    for rec in seen:
+        assert rec["academic_fit_score"] is None and rec["explanation_text"] is None
+    for target_type in ("MENTOR", "PROJECT", "COMPETITION"):
+        group = [r for r in seen if r["target_type"] == target_type]
+        assert group == sorted(group, key=lambda r: (r["is_dismissed"], -r["total_score"], r["target_id"]))
+        assert [r["rank_no"] for r in group] == list(range(1, len(group) + 1))
+
+    rows = candidates("mentor_wang")
+    assert [r["total_score"] for r in rows] == sorted((r["total_score"] for r in rows), reverse=True)
+    hidden = next(r for r in rows if r["student_id"] == 3)
+    assert (hidden["academic_fit_score"], hidden["total_score"]) == (None, totals["MENTOR", 2])
+
+    # Let the stored procedure score a GPA that exactly meets each threshold: its totals must be the same.
+    try:
+        for gpa in {r["target_min_gpa"] for r in seen}:
+            execute("UPDATE student_profile_wide SET gpa = %s WHERE student_id = 3", (gpa,))
+            call_proc("sp_compute_recommendations", (3, "ALL"))
+            for rec in recommendations("admin", 3):
+                if rec["target_min_gpa"] == gpa:
+                    expected = pytest.approx(rec["total_score"], abs=0.011)
+                    assert totals[rec["target_type"], rec["target_id"]] == expected, rec["target_name"]
+    finally:
+        recompute_everything()
+
+
+def test_authorized_viewers_still_get_real_recommendation_scores():
+    stored = fetch_all(
+        """
+        SELECT * FROM v_rec_explainable_detail WHERE student_id = 1
+        ORDER BY target_type ASC, is_dismissed ASC, rank_no ASC
+        """
+    )
+    assert recommendations("mentor_chen", 1) == recommendations("admin", 1) == stored
+    own = client.get("/api/recommendations/my", headers=login_headers("stu_lin")).json()
+    assert own["recommendations"] == stored
+
+    for username, mentor_id in (("mentor_chen", 1), ("mentor_wang", 2)):
+        real = {
+            r["student_id"]: (r["academic_fit_score"], r["total_score"])
+            for r in fetch_all("SELECT * FROM rec_result WHERE target_type = 'MENTOR' AND target_id = %s", (mentor_id,))
+        }
+        opened = [r for r in candidates(username) if r["can_view_gpa"]]
+        assert opened
+        for row in opened:
+            assert (row["academic_fit_score"], row["total_score"]) == real[row["student_id"]]
+
+
+def test_review_receipt_hides_composite_index_from_mentors_without_grade_access():
+    tag = fetch_one("SELECT * FROM student_tag WHERE student_id = 1 AND review_status = 'PENDING' LIMIT 1")
+    review_log_ids = []
+    try:
+        # Sending a tag back keeps it in the queue, so each viewer can review the same one.
+        for username, sees_index in (("mentor_wang", False), ("mentor_chen", True), ("admin", True)):
+            resp = client.post(
+                "/api/tags/reviews",
+                headers=login_headers(username),
+                json={
+                    "student_tag_id": tag["student_tag_id"],
+                    "decision": "REVISION_REQUIRED",
+                    "review_comment": "请补充评测报告链接",
+                },
+            )
+            assert resp.status_code == 200, resp.text
+            review_log_ids.append(resp.json()["review_log_id"])
+            receipt = resp.json()["refreshed_wide"]
+            assert (receipt["overall_index_score"] is not None) == sees_index, username
+            assert receipt["approved_tag_count"] > 0
+    finally:  # seed state
+        execute("DELETE FROM tag_review_log WHERE review_log_id IN %s", (review_log_ids or [0],))
+        execute(
+            """
+            UPDATE student_tag SET review_status = 'PENDING', reviewed_by = %(reviewed_by)s, reviewed_at = %(reviewed_at)s
+            WHERE student_tag_id = %(student_tag_id)s
+            """,
+            tag,
+        )
+        recompute_everything()
+
+
+def test_reviewed_tags_cannot_be_sent_back_into_the_queue():
+    """The queue shows its evidence to every mentor, so an approved course tag there would reveal the score."""
+    path = "/api/tags/student/{}"
+    tag = next(t for t in tags_by_id("admin", path.format(1)).values() if "97.5分" in (t["evidence_text"] or ""))
+    assert tag["review_status"] == "APPROVED"
+
+    wang_hdr = login_headers("mentor_wang")
+    resp = client.post(
+        "/api/tags/reviews",
+        headers=wang_hdr,
+        json={"student_tag_id": tag["student_tag_id"], "decision": "REVISION_REQUIRED", "review_comment": "请补充佐证"},
+    )
+    assert resp.status_code == 409
+    assert "97.5" not in resp.text
+    queue = client.get("/api/tags/reviews/pending", headers=wang_hdr).json()["pending"]
+    assert tag["student_tag_id"] not in [t["student_tag_id"] for t in queue]
+    assert tags_by_id("admin", path.format(1))[tag["student_tag_id"]] == tag

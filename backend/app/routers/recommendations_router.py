@@ -1,12 +1,31 @@
 import time
+from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 
 from app.auth import get_current_user, require_roles
 from app.db import call_proc, execute, fetch_all, fetch_one
+from app.routers.profile_router import module_permissions
 from app.schemas import FeedbackLogRequest, RecomputeRecRequest, ScoringRuleUpdateRequest
 
 router = APIRouter(prefix="/api/recommendations", tags=["Recommendation Scoring & Feedback"])
+
+# What sp_compute_recommendations gives a GPA that exactly meets the target's threshold
+ACADEMIC_FIT_AT_THRESHOLD = {"MENTOR": 82, "PROJECT": 82, "COMPETITION": 84}
+
+
+def redact_academic_fit(rec: dict[str, Any], rule: dict[str, Any]) -> None:
+    """Take the GPA out of a recommendation's scores, in place, for viewers without GPA_GRADES access."""
+    rec["academic_fit_score"] = None
+    # The weights are public, so the real total would give the academic score back, and with it the GPA.
+    # Counting everyone as just meeting the threshold leaves a total that says nothing about grades.
+    rec["total_score"] = round(
+        rule["w_tag_match"] * rec["tag_match_score"]
+        + rule["w_academic_fit"] * ACADEMIC_FIT_AT_THRESHOLD[rule["target_type"]]
+        + rule["w_research_comp"] * rec["research_comp_score"]
+        + rule["w_feedback_pref"] * rec["feedback_pref_score"],
+        2,
+    )
 
 
 @router.get("/my")
@@ -22,9 +41,25 @@ def my_recommendations(
 def student_recommendations(
     student_id: int,
     target_type: str | None = Query(default=None, pattern="^(MENTOR|PROJECT|COMPETITION)$"),
-    _: dict = Depends(require_roles("ADMIN", "MENTOR")),
+    user: dict = Depends(require_roles("ADMIN", "MENTOR")),
 ):
-    return _fetch_student_recommendations(student_id, target_type)
+    result = _fetch_student_recommendations(student_id, target_type)
+    if module_permissions(student_id, user["user_id"])["GPA_GRADES"]:
+        return result
+
+    recs = []
+    for rule in result["active_rules"]:
+        group = [rec for rec in result["recommendations"] if rec["target_type"] == rule["target_type"]]
+        for rec in group:
+            redact_academic_fit(rec, rule)
+            rec["explanation_text"] = None  # quotes the GPA and the academic score
+        # Ranked again: the stored ranks follow the real totals, and with a different threshold
+        # for every target their order alone narrows the GPA down to a few hundredths.
+        group.sort(key=lambda rec: (rec["is_dismissed"], -rec["total_score"], rec["target_id"]))
+        for rank, rec in enumerate(group, start=1):
+            rec["rank_no"] = rank
+        recs += group
+    return {**result, "recommendations": recs}
 
 
 def _fetch_student_recommendations(student_id: int, target_type: str | None):
