@@ -2,6 +2,7 @@ from fastapi import APIRouter, Depends, HTTPException
 
 from app.auth import get_current_user, require_roles
 from app.db import call_proc, execute, fetch_all, fetch_one
+from app.routers.profile_router import redact_score_evidence
 from app.schemas import CreateTagCatalogRequest, StudentTagDeclareRequest, TagReviewRequest
 
 router = APIRouter(prefix="/api/tags", tags=["Tag Taxonomy & Review Workflow"])
@@ -59,6 +60,9 @@ def list_student_tags(student_id: int, user: dict = Depends(get_current_user)):
         """,
         (student_id,),
     )
+    allowed = fetch_one("SELECT fn_check_privacy_access(%s, %s, 'GPA_GRADES') AS ok", (student_id, user["user_id"]))
+    if not allowed or not allowed["ok"]:
+        redact_score_evidence(tags)
     return {"tags": tags}
 
 

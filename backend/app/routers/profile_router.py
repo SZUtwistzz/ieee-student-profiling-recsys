@@ -1,3 +1,4 @@
+import re
 import time
 from typing import Any
 
@@ -28,6 +29,18 @@ def _redact_wide_profile(wide: dict[str, Any], perms: dict[str, bool]) -> None:
         # overall_index_score is a fixed weighted sum of the four module scores, so a
         # single hidden module could be solved for from the three visible ones.
         wide["overall_index_score"] = None
+
+
+# Auto-generated course tags quote the grade they came from ("机器学习 94分"), so that text is
+# GPA_GRADES data too; the lookahead spares words like 分布, 分类, 分割, 分析 and 分钟.
+COURSE_SCORE = re.compile(r"\d\s*分(?![布类割析钟])")
+
+
+def redact_score_evidence(tags: list[dict[str, Any]]) -> None:
+    """Blank, in place, tag evidence quoting a course score, for viewers without GPA_GRADES access."""
+    for tag in tags:
+        if COURSE_SCORE.search(tag["evidence_text"] or ""):
+            tag["evidence_text"] = None
 
 
 def _load_authorized_profile(student_id: int, viewer: dict[str, Any], record_audit: bool = True) -> dict[str, Any]:
@@ -195,6 +208,8 @@ def _load_authorized_profile(student_id: int, viewer: dict[str, Any], record_aud
         if perms["SKILL_TAGS"]
         else []
     )
+    if not perms["GPA_GRADES"]:
+        redact_score_evidence(tags)
 
     return {
         "student": student,

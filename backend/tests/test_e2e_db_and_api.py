@@ -1,7 +1,9 @@
 from fastapi.testclient import TestClient
 import pytest
 
+from app.db import fetch_all
 from app.main import app
+from app.routers import profile_router
 
 client = TestClient(app)
 
@@ -441,3 +443,50 @@ def test_authorized_viewers_still_get_full_profile():
 
     own = client.get("/api/profiles/me", headers=login_headers("stu_lin")).json()
     assert_wide_redaction(own["wide_profile"], set())
+
+
+# Both endpoints hand student_tag.evidence_text to mentors.
+EVIDENCE_PATHS = ["/api/profiles/students/{}", "/api/tags/student/{}"]
+
+
+def tags_by_id(username: str, path: str) -> dict[int, dict]:
+    resp = client.get(path, headers=login_headers(username))
+    assert resp.status_code == 200, resp.text
+    return {t["student_tag_id"]: t for t in resp.json()["tags"]}
+
+
+@pytest.mark.parametrize("path", EVIDENCE_PATHS)
+def test_mentor_without_grade_access_sees_no_course_score_in_tag_evidence(path: str):
+    # Seed students who hide grades from mentor_wang: (evidence quoting a course score, evidence quoting an award)
+    seed_evidence = {
+        1: ("机器学习与统计学习理论 97.5分", "ASC 世界超算竞赛一等奖队长"),
+        3: ("机器人运动学与SLAM实践 96分", "RoboMaster 全国一等奖核心成员"),
+        8: ("机器人运动学与SLAM 93.5分", "RoboMaster 二等奖"),
+        9: ("操作系统内核 92分", "CISCN 全国一等奖"),
+    }
+    for student_id, (score, award) in seed_evidence.items():
+        full = tags_by_id("admin", path.format(student_id))
+        assert {score, award} <= {t["evidence_text"] for t in full.values()}
+
+        # Only the score text is blanked: tag name, proficiency, review status and all other evidence stay.
+        expected = {i: {**t, "evidence_text": None} if t["evidence_text"] == score else t for i, t in full.items()}
+        assert tags_by_id("mentor_wang", path.format(student_id)) == expected
+
+
+def test_authorized_viewers_still_read_every_tag_evidence():
+    rows = fetch_all("SELECT student_tag_id, evidence_text FROM student_tag WHERE student_id = 1")
+    stored = {r["student_tag_id"]: r["evidence_text"] for r in rows}
+    assert "机器学习与统计学习理论 97.5分" in stored.values()
+
+    views = [(user, path.format(1)) for user in ("mentor_chen", "admin", "stu_lin") for path in EVIDENCE_PATHS]
+    for username, path in [*views, ("stu_lin", "/api/profiles/me")]:
+        seen = {i: t["evidence_text"] for i, t in tags_by_id(username, path).items()}
+        assert seen == stored, f"{username} {path}"
+
+
+def test_score_rule_catches_free_text_but_not_other_words_starting_with_fen():
+    hidden = ["数据库系统原理 95 分，年级第一", "操作系统内核期末92分以上"]
+    kept = ["完成 MIT 6.824 分布式系统全部实验", "CIFAR-10 分类模型复现", "用 MySQL 8.0 分析执行计划", "附 5 分钟演示视频", None]
+    tags = [{"evidence_text": text} for text in hidden + kept]
+    profile_router.redact_score_evidence(tags)
+    assert [t["evidence_text"] for t in tags] == [None] * len(hidden) + kept
